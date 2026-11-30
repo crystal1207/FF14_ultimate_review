@@ -933,7 +933,7 @@ function renderTimeline() {
       g.kind === 'idle'
         ? `空轉 ${g.idle.toFixed(2)} 秒${g.downSec ? `（已扣掉 ${g.downSec.toFixed(1)} 秒打不到敵人的時間）` : ''}`
         : g.kind === 'stop' ? '停手（可能是轉場或 Boss 無法攻擊）'
-        : g.kind === 'down' ? '不算空轉：這段時間整個隊伍都沒打中敵人（轉場、Boss 無法攻擊等）'
+        : g.kind === 'down' ? '不算空轉：這段時間 Boss 無法選取（或整個隊伍都打不到敵人）'
         : g.kind === 'dead' ? '死亡中' : g.kind === 'pre' ? '開打前' : '正常';
     const title = `${fmtDur(g.from, true)}～${fmtDur(g.to, true)}  ${g.prev} → ${g.next}\n間隔 ${g.actual.toFixed(2)} 秒，最快 ${g.expected.toFixed(2)} 秒 → ${why}`;
     gp += `<div class="ev gap ${g.kind}" data-t="${g.from}" style="left:${X(g.from)}px;width:${Math.max(1, w - 1)}px" title="${esc(title)}">${label && w > 24 ? `<span>${esc(label)}</span>` : ''}</div>`;

@@ -32,7 +32,7 @@ const median = (a) => {
 
 // casts：時間軸上的技能（已含 XIVAPI 的 recast／gcd），deaths：這一把的死亡
 // gcdOverride：使用者自己填的 GCD 秒數（2.5 秒技能的實際冷卻）；沒填就自動推算
-// down：整個隊伍打不到敵人的時段 [[開始, 結束], …]，落在裡面的等待不算空轉
+// down：Boss 無法選取（或整個隊伍打不到敵人）的時段 [[開始, 結束], …]，落在裡面的等待不算空轉
 export function analyzeGcd(casts, deaths, playerId, gcdOverride = null, down = []) {
   const list = casts
     .filter((c) => c.gcd && c.kind !== 'pet' && !c.cancelled)

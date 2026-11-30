@@ -12,7 +12,7 @@ const JOB_BY_ID = {
   39: 'Reaper', 40: 'Sage', 41: 'Viper', 42: 'Pictomancer',
 };
 
-const WANT = new Set(['01', '02', '03', '11', '20', '21', '22', '23', '24', '25', '26', '30', '33']);
+const WANT = new Set(['01', '02', '03', '11', '20', '21', '22', '23', '24', '25', '26', '30', '33', '34']);
 // 死法統計用的狀態（各語言客戶端的名稱）
 const VULN_NAMES = new Set([
   '受傷加重', '魔法受傷加重', '物理受傷加重',
@@ -60,6 +60,7 @@ export function createParser({ title = 'log' } = {}) {
   const trueNorth = new Set(); // 開著真北的玩家
   const enemyHits = {}; // 敵人招式名稱 -> { casts, hits, tank }（找出死刑：幾乎只打坦克的單體招式）
   const enemyCastNames = new Set(); // 敵人有讀條的招式名稱
+  const toggles = new Map(); // 敵人 id -> [{ ts, on }] 可不可以選取（34 行）
   const posStats = {}; // 身位技：技能 ID -> 加成數值 -> { n, ok }（之後用來學哪些數值代表打到身位）
 
   const isFriendlySource = (id) => {
@@ -117,11 +118,56 @@ export function createParser({ title = 'log' } = {}) {
       boss: boss ? { name: boss.name, hp: boss.max ? (boss.cur / boss.max) * 100 : null } : null,
       players: players.map((id) => ({ id, name: actors[id].name, job: actors[id].job })),
       phases: targetSegments(p),
-      down: downtime(p),
+      down: untargetable(p) || downtime(p),
       friendly: p.friendly,
       enemy: p.enemy,
       deaths: p.deaths,
     };
+  }
+
+  // Boss 無法選取的時段（log 的 34 行）：所有主要敵人（最大 HP 達最高者 30% 以上）都不能選取、也沒有在打小怪的時間。
+  // 只看主要敵人：log 裡很多看不見的物件也會切換可不可選取，不能全部算。
+  // 這一把主要敵人都沒有 34 行時回傳 null，改用 downtime() 推測。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
+  function untargetable(p) {
+    const maxHp = Math.max(0, ...[...p.enemies.values()].map((e) => e.max));
+    const major = [...p.enemies].filter(([, e]) => e.max >= maxHp * 0.3);
+    if (!major.some(([id]) => toggles.get(id)?.some((t) => t.ts >= p.start && t.ts <= p.end))) return null;
+    // 每個主要敵人可以選取的區間
+    const live = [];
+    for (const [id, e] of major) {
+      const list = toggles.get(id) || [];
+      const before = list.filter((t) => t.ts < p.start).pop();
+      // 開打前的狀態：有紀錄就照紀錄；沒有的話，第一筆是「變成可選取」代表一開始不能選
+      const inPull = list.filter((t) => t.ts >= p.start && t.ts <= p.end);
+      let on = before ? before.on : !(inPull[0]?.on);
+      let from = p.start;
+      if (!before && on) from = Math.min(e.firstT ?? p.start, inPull[0]?.ts ?? Infinity); // 中途出現、沒有 34 行的敵人從第一次被打開始算
+      for (const t of inPull) {
+        if (t.on === on) continue;
+        if (on) live.push([from, t.ts]);
+        on = t.on;
+        from = t.ts;
+      }
+      // 最後一段算到最後一次被打：上一階段的 Boss 被打倒後不一定會切成不可選取
+      if (on) live.push([from, Math.max(from, e.lastT)]);
+    }
+    // Boss 不能選取時可能有小怪要打：隊伍正在打小怪（每下間隔 3 秒內）的時間也算打得到
+    const majorIds = new Set(major.map(([id]) => id));
+    let run = null;
+    for (const { ts, id } of p.targets) {
+      if (majorIds.has(id)) continue;
+      if (run && ts - run[1] <= 3000) run[1] = ts;
+      else live.push((run = [ts, ts]));
+    }
+    live.sort((a, b) => a[0] - b[0]);
+    const out = [];
+    let cur = p.start;
+    for (const [s, e] of live) {
+      if (s - cur > 1000) out.push([(cur - p.start) / 1000, (s - p.start) / 1000]);
+      cur = Math.max(cur, e);
+    }
+    if (p.end - cur > 1000) out.push([(cur - p.start) / 1000, (p.end - p.start) / 1000]);
+    return out;
   }
 
   // 「打不到敵人」的時段：整個隊伍超過 3 秒沒有任何攻擊打中敵人（轉場、Boss 無法選取等）。
@@ -290,7 +336,7 @@ export function createParser({ title = 'log' } = {}) {
           if (friendly && isEnemy(tgt)) {
             const max = Number(f[25]);
             if (max > 0) {
-              const e = pull.enemies.get(tgt) || { name: f[7], cur: 0, max: 0, lastT: 0 };
+              const e = pull.enemies.get(tgt) || { name: f[7], cur: 0, max: 0, lastT: 0, firstT: ts };
               e.cur = Number(f[24]);
               e.max = max;
               e.lastT = ts;
@@ -395,6 +441,14 @@ export function createParser({ title = 'log' } = {}) {
         if (!s) break;
         if (DOOM_NAMES.has(f[3]) && Math.abs(ts - s.until) < 1500) doomExpired.set(f[7], ts);
         m.delete(f[3]);
+        break;
+      }
+      case '34': {
+        // 可不可以選取：34|時間|ID|名稱|目標ID|目標名稱|01 可選取／00 不可選取
+        if (!isEnemy(f[2])) break;
+        let list = toggles.get(f[2]);
+        if (!list) toggles.set(f[2], (list = []));
+        list.push({ ts, on: f[6] === '01' });
         break;
       }
       case '33': {
