@@ -291,3 +291,9 @@ body.dropping::after {
   border: 3px dashed var(--accent, #e0453a); border-radius: 12px;
   background: rgba(0, 0, 0, .55); color: #fff; font-size: 22px; pointer-events: none;
 }
+
+/* 免責聲明下方的更新項目 */
+.about .changelog-title { margin-top: 14px; }
+.changelog { margin: 0; }
+.changelog dt { color: var(--text); font-weight: 600; margin: 0 0 2px; }
+.changelog dd { margin: 0 0 8px; }
