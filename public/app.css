@@ -210,7 +210,7 @@ dialog td:first-child { color: var(--accent); white-space: nowrap; }
 .role-dps { color: var(--dps); }
 
 /* 頁面下方的介紹、免責聲明、作者 */
-.about { margin-top: 8px; padding: 16px 4px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px 32px; }
+.about { margin-top: 8px; padding: 16px 4px 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px 32px; }
 .about h2 { margin: 0 0 6px; font-size: 14px; color: var(--text); }
 .about p, .about ol, .about ul { margin: 0 0 8px; }
 .about ol, .about ul { padding-left: 20px; }
@@ -293,7 +293,15 @@ body.dropping::after {
 }
 
 /* 免責聲明下方的更新項目 */
-.about .changelog-title { margin-top: 14px; }
 .changelog { margin: 0; }
 .changelog dt { color: var(--text); font-weight: 600; margin: 0 0 2px; }
 .changelog dd { margin: 0 0 8px; }
+/* 頁尾：寬螢幕三欄（關於／免責聲明／更新項目），中等寬度兩欄，手機一欄 */
+@media (max-width: 1200px) {
+  .about { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .about > section:first-child { grid-row: span 2; }
+}
+@media (max-width: 760px) {
+  .about { grid-template-columns: minmax(0, 1fr); }
+  .about > section:first-child { grid-row: auto; }
+}
