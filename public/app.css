@@ -282,3 +282,12 @@ dialog td:first-child { color: var(--accent); white-space: nowrap; }
 .lg-pos b { width: 12px; height: 12px; border-radius: 50%; font-size: 8px; line-height: 12px; text-align: center; color: #fff; }
 .lg-pos b.ok { background: #2f9e5a; }
 .lg-pos b.miss { background: #e0473a; }
+
+/* 把 log 拖進網頁時的提示框 */
+body.dropping::after {
+  content: '放開以開啟 log（檔案或資料夾）';
+  position: fixed; inset: 12px; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  border: 3px dashed var(--accent, #e0453a); border-radius: 12px;
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 22px; pointer-events: none;
+}

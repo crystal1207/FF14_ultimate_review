@@ -228,7 +228,7 @@ function needCal() {
 // Chrome／Edge 可以選「資料夾」，之後每次打開都會列出裡面的 Network_*.log；其他瀏覽器一次選一個檔案
 const canPickDir = 'showDirectoryPicker' in window;
 async function refreshLogList({ ask = false } = {}) {
-  const files = state.logs.filter((l) => l.file); // 直接選的檔案保留
+  const files = state.logs.filter((l) => l.file || l.own); // 直接選的、拖進來的檔案保留
   let fromDir = [];
   if (state.dir && (await ensurePermission(state.dir, ask))) {
     try { fromDir = await listLogs(state.dir); } catch { fromDir = []; }
@@ -250,21 +250,21 @@ function renderLogList() {
   }
   sel.innerHTML = opts.join('');
   const idx = state.logs.findIndex((l) => l.name === last);
-  if (state.logs[0]?.file) sel.value = '0';
+  if (state.logs[0]?.file || state.logs[0]?.own) sel.value = '0';
   else if (idx >= 0) sel.value = String(idx);
 }
 async function pickDir() {
   try {
     // 上次選的資料夾還在的話，重新要求權限就好
-    if (state.dir && !state.logs.some((l) => l.handle) && (await ensurePermission(state.dir, true))) {
+    if (state.dir && !state.logs.some((l) => l.handle && !l.own) && (await ensurePermission(state.dir, true))) {
       await refreshLogList();
-      if (state.logs.some((l) => l.handle)) return;
+      if (state.logs.some((l) => l.handle && !l.own)) return;
     }
     const dir = await window.showDirectoryPicker({ id: 'actlogs', mode: 'read' });
     state.dir = dir;
     await saveHandle('logDir', dir);
     await refreshLogList();
-    if (!state.logs.some((l) => l.handle)) banner(`「${dir.name}」裡沒有 Network_*.log。請選 ACT／IINACT 存 log 的資料夾。`, 'info');
+    if (!state.logs.some((l) => l.handle && !l.own)) banner(`「${dir.name}」裡沒有 Network_*.log。請選 ACT／IINACT 存 log 的資料夾。`, 'info');
     else banner(null);
   } catch (e) {
     // Chrome 擋下 AppData 時只會跳它自己的提示，網頁收到的只是「取消」，所以取消時都提醒一次
@@ -277,6 +277,13 @@ const SYS_DIR_HINT =
   '如果瀏覽器說資料夾「含有系統檔案」無法開啟：ACT 預設把 log 存在 C:\\Users\\你的名字\\AppData 裡，Chrome／Edge 不允許網頁讀取那裡，這是瀏覽器的限制。' +
   '解法一（推薦）：到 ACT 的 Plugins → FFXIV Settings，把 log 存放位置改到別的資料夾（例如 D:\\ACTLogs 或「文件」裡），再按「選擇資料夾…」選新位置。' +
   '解法二：按「選擇檔案…」直接選 Network_*.log（單一檔案不會被擋，但 ACT 寫入新內容後要再選一次同一個檔案）。';
+
+// 用「選擇檔案…」開、ACT 又正在寫入時的替代做法
+const FILE_ALT_HINT =
+  '　「選擇檔案…」只能拿到選取當下的快照，ACT 開著時幾乎一定會失敗。可以：' +
+  '①把 log 檔從檔案總管直接拖進這個網頁（瀏覽器允許的話，ACT 開著也能讀）；' +
+  '②到 ACT 的 Plugins → FFXIV Settings 把 log 位置改到 AppData 以外，改用「選擇資料夾…」；' +
+  '③在檔案總管把 log 複製一份，選複本；④打完把 ACT 關掉再選。';
 
 // 「選擇檔案…」拿到的檔案是快照，ACT 之後寫入新內容就讀不到了，要重新選
 async function fileStale(f) {
@@ -297,7 +304,7 @@ function rpc(msg) {
       const w = rpcWait.get(d.id);
       if (!w) return;
       rpcWait.delete(d.id);
-      if (d.error) w.reject(new Error(d.error));
+      if (d.error) w.reject(Object.assign(new Error(d.error), { code: d.code }));
       else w.resolve(d.result);
     };
     worker.onerror = (e) => {
@@ -325,22 +332,23 @@ async function loadAll() {
   list.innerHTML = '<p class="muted pad">讀取 log 中…</p>';
   const t0 = performance.now();
   try {
-    let file = entry.file;
+    const file = entry.file;
     if (file && !entry.sample && (await fileStale(file))) {
-      throw new Error('這個 log 在選取之後被 ACT 寫入了新內容，瀏覽器不讓網頁讀更新後的檔案。請按「選擇檔案…」重新選一次同一個檔案（或把 ACT 的 log 位置改到 AppData 以外，改用「選擇資料夾…」）。');
+      throw Object.assign(new Error('這個 log 在選取之後被 ACT 寫入了新內容，瀏覽器不讓網頁讀更新後的檔案。'), { code: 'notReadable' });
     }
-    if (entry.handle) {
-      if (!(await ensurePermission(state.dir, true))) throw new Error('沒有讀取資料夾的權限，請重新按「選擇資料夾…」。');
-      file = await entry.handle.getFile(); // 每次重新取得，ACT 還在記錄時能讀到最新內容
+    if (entry.handle && !(await ensurePermission(entry.own ? entry.handle : state.dir, true))) {
+      throw new Error(entry.own ? '沒有讀取這個檔案的權限，請重新把檔案拖進來。' : '沒有讀取資料夾的權限，請重新按「選擇資料夾…」。');
     }
     onParseProgress = (ratio) => {
       list.innerHTML = `<p class="muted pad">解析 log 中… ${Math.round(ratio * 100)}%<br><span class="small">log 只在你的瀏覽器裡解析，不會上傳。</span></p>`;
     };
-    state.report = await rpc({ type: 'parse', file });
+    // 有 handle 時交給背景執行緒一段一段重新取得最新內容，ACT 正在寫入也讀得到
+    state.report = await rpc(entry.handle ? { type: 'parse', handle: entry.handle } : { type: 'parse', file });
     console.log(`[log] ${state.report.lines} 行、${state.report.fights.length} 把，${((performance.now() - t0) / 1000).toFixed(1)} 秒`);
   } catch (e) {
     list.innerHTML = '';
-    banner('解析失敗：' + e.message);
+    if (e.code === 'notReadable' && !entry.handle) banner(e.message + FILE_ALT_HINT);
+    else banner('解析失敗：' + e.message);
     return;
   } finally {
     onParseProgress = null;
@@ -1142,6 +1150,49 @@ $('fileInput').addEventListener('change', () => {
   $('fileInput').value = '';
   banner(null);
   if (reloadAfterPick) { reloadAfterPick = false; loadAll(); }
+});
+// 把 log 檔或 log 資料夾拖進網頁。瀏覽器允許時會拿到 handle，可以隨時重新取得最新內容（ACT 開著也能讀）；
+// 拿不到就退回一般檔案（快照）
+document.addEventListener('dragover', (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes('Files')) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+  document.body.classList.add('dropping');
+});
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+document.addEventListener('drop', async (e) => {
+  document.body.classList.remove('dropping');
+  const item = [...(e.dataTransfer?.items || [])].find((i) => i.kind === 'file');
+  if (!item) return;
+  e.preventDefault();
+  // 兩個都要在事件當下同步取得，await 之後 dataTransfer 就清空了
+  const handleP = item.getAsFileSystemHandle?.().catch(() => null);
+  const plain = item.getAsFile();
+  const handle = handleP ? await handleP : null;
+  try {
+    if (handle?.kind === 'directory') {
+      state.dir = handle;
+      await saveHandle('logDir', handle);
+      await refreshLogList();
+      if (!state.logs.some((l) => l.handle && !l.own)) banner(`「${handle.name}」裡沒有 Network_*.log。`, 'info');
+      else banner(null);
+      return;
+    }
+    let entry;
+    if (handle?.kind === 'file') {
+      const f = await handle.getFile();
+      entry = { name: f.name, size: f.size, mtime: f.lastModified, handle, own: true };
+    } else if (plain) {
+      entry = { name: plain.name, size: plain.size, mtime: plain.lastModified, file: plain };
+    } else return;
+    if (!/\.log$/i.test(entry.name)) { banner(`「${entry.name}」不是 .log 檔，請拖 ACT／IINACT 的 Network_*.log。`); return; }
+    state.logs = [entry, ...state.logs.filter((l) => !l.file && !l.own)];
+    renderLogList();
+    banner(null);
+    loadAll();
+  } catch (err) {
+    banner('無法讀取拖進來的檔案：' + err.message);
+  }
 });
 $('sampleBtn').addEventListener('click', async () => {
   try {
