@@ -1122,13 +1122,25 @@ $('refreshBtn').addEventListener('click', async () => {
 let reloadAfterPick = false;
 $('pickDirBtn').hidden = !canPickDir;
 $('pickDirBtn').addEventListener('click', pickDir);
-$('pickFileBtn').addEventListener('click', () => $('fileInput').click());
+// 網頁沒辦法指定選檔視窗的起始資料夾（瀏覽器不開放，AppData 也被擋），
+// 所以先把 ACT 的預設路徑複製到剪貼簿，在選檔視窗上方的路徑列貼上就能直接跳過去
+const ACT_LOG_DIR = '%APPDATA%\\Advanced Combat Tracker\\FFXIVLogs';
+function openFilePicker() {
+  const tip = '在選檔視窗上方的路徑列（或下方「檔案名稱」欄）按 Ctrl+V 貼上、按 Enter，就會跳到那個資料夾。選過一次之後，瀏覽器會記住這個位置。';
+  const manual = () => banner(`ACT 的 log 預設路徑：${ACT_LOG_DIR}　請複製這段路徑，${tip}`, 'info');
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(ACT_LOG_DIR).then(() => banner(`已複製 ACT 的 log 預設路徑：${ACT_LOG_DIR}　${tip}`, 'info'), manual);
+  } else manual();
+  $('fileInput').click();
+}
+$('pickFileBtn').addEventListener('click', openFilePicker);
 $('fileInput').addEventListener('change', () => {
   const f = $('fileInput').files[0];
   if (!f) return;
   state.logs = [{ name: f.name, size: f.size, mtime: f.lastModified, file: f }, ...state.logs.filter((l) => !l.file)];
   renderLogList();
   $('fileInput').value = '';
+  banner(null);
   if (reloadAfterPick) { reloadAfterPick = false; loadAll(); }
 });
 $('sampleBtn').addEventListener('click', async () => {
@@ -1520,7 +1532,7 @@ $('ocrCancelBtn').addEventListener('click', () => { ocrCancel = true; setOcrStat
   if (!state.logs.length) {
     banner(
       canPickDir
-        ? '第一次使用：按「選擇資料夾…」選 ACT 的 log 資料夾（通常是 %APPDATA%\\Advanced Combat Tracker\\FFXIVLogs），之後會自動列出每天的 log。'
+        ? '第一次使用：按「選擇檔案…」選當天的 Network_*.log（會自動複製 ACT 的預設路徑，在選檔視窗貼上就能跳過去）。如果已經把 ACT 的 log 位置改到 AppData 以外，可以按「選擇資料夾…」，之後會自動列出每天的 log。'
         : '請按「選擇檔案…」選擇當天的 Network_*.log（ACT 的 log 通常在 %APPDATA%\\Advanced Combat Tracker\\FFXIVLogs）。',
       'info'
     );

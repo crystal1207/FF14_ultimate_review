@@ -12,7 +12,7 @@
     <form id="loadForm" class="load-form">
       <select id="logSel" title="ACT／IINACT 的戰鬥紀錄（Network_*.log）"></select>
       <button type="button" id="pickDirBtn" title="選擇 ACT／IINACT 的 log 資料夾，之後會自動列出每天的 log（Chrome／Edge）" hidden>選擇資料夾…</button>
-      <button type="button" id="pickFileBtn" title="選擇一個 Network_*.log">選擇檔案…</button>
+      <button type="button" id="pickFileBtn" title="選擇一個 Network_*.log（會先把 ACT 的 log 預設路徑複製到剪貼簿，在選檔視窗的路徑列貼上就能跳過去）">選擇檔案…</button>
       <input type="file" id="fileInput" accept=".log" hidden>
       <input id="videoInput" placeholder="YouTube 影片網址" autocomplete="off">
       <button type="submit" class="primary">載入</button>
@@ -184,7 +184,7 @@
           <h2>關於 FF14副本復盤記錄</h2>
           <p>把記錄的戰鬥紀錄（log）和你的 YouTube 第一視角影片對齊。點左邊的場次、時間軸上的 Boss 招式、技能或死亡，影片就會跳到那一刻；還會標出 GCD 空轉，方便打完副本後檢討。所有職業都適用，不需要 FFLogs 帳號。</p>
           <ol>
-            <li><b>選 log</b>：按「選擇資料夾…」選 ACT／IINACT 的 log 資料夾，或「選擇檔案…」選當天的 Network_*.log。<br><span class="small">注意：ACT 預設把 log 存在 C:\Users\你的名字\AppData 裡，Chrome／Edge 不允許網頁讀取那裡（會說資料夾「含有系統檔案」）。請到 ACT 的 Plugins → FFXIV Settings 把 log 存放位置改到別的資料夾（例如 D:\ACTLogs），再選新位置；或改用「選擇檔案…」（log 有新內容時要再選一次）。</span></li>
+            <li><b>選 log</b>：按「選擇資料夾…」選 ACT／IINACT 的 log 資料夾，或「選擇檔案…」選當天的 Network_*.log。<br><span class="small">注意：ACT 預設把 log 存在 C:\Users\你的名字\AppData 裡，Chrome／Edge 不允許網頁讀取那裡（會說資料夾「含有系統檔案」）。請到 ACT 的 Plugins → FFXIV Settings 把 log 存放位置改到別的資料夾（例如 D:\ACTLogs），再選新位置；或改用「選擇檔案…」（按下時會自動複製 ACT 的 log 預設路徑，在選檔視窗上方的路徑列按 Ctrl+V、Enter 就能跳過去；log 有新內容時要再選一次）。</span></li>
             <li><b>貼影片網址</b>：貼上 YouTube 影片網址後按「載入」</li>
             <li><b>時間校正</b>：點一把影片裡打的場次，打開「時間校正」按「讀取畫面時鐘自動校正」（錄影畫面要有電腦時鐘），之後可以用「時間軸偏移」微調</li>
             <li><b>只看 log 也可以</b>：不貼影片網址，一樣能看每一把的時間軸、GCD 空轉、身位和死因（只是不能跳到影片）。一邊打本一邊看時，用「選擇資料夾…」開 log，每打完一把按右上角的「重新整理」，剛打完的那一把就會出現在左邊列表</li>
