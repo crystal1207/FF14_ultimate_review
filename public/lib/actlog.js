@@ -117,10 +117,24 @@ export function createParser({ title = 'log' } = {}) {
       boss: boss ? { name: boss.name, hp: boss.max ? (boss.cur / boss.max) * 100 : null } : null,
       players: players.map((id) => ({ id, name: actors[id].name, job: actors[id].job })),
       phases: targetSegments(p),
+      down: downtime(p),
       friendly: p.friendly,
       enemy: p.enemy,
       deaths: p.deaths,
     };
+  }
+
+  // 「打不到敵人」的時段：整個隊伍超過 3 秒沒有任何攻擊打中敵人（轉場、Boss 無法選取等）。
+  // 補師這時常會補血按 GCD，間隔不規則，不該算成空轉。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
+  function downtime(p) {
+    const out = [];
+    let prev = p.start;
+    for (const { ts } of p.targets) {
+      if (ts - prev > 3000) out.push([(prev - p.start) / 1000, (ts - p.start) / 1000]);
+      prev = ts;
+    }
+    if (p.end - prev > 3000) out.push([(prev - p.start) / 1000, (p.end - p.start) / 1000]);
+    return out;
   }
 
   // 依「隊伍正在打的主要敵人」切出區段，當作階段的參考（ACT 紀錄沒有官方的階段資訊）。

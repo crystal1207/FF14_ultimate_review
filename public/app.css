@@ -234,10 +234,10 @@ dialog td:first-child { color: var(--accent); white-space: nowrap; }
 /* GCD 間隔 */
 .gap { top: 4px; height: 10px; border-radius: 2px; background: color-mix(in srgb, var(--gcd) 22%, transparent); overflow: visible; }
 .gap.idle { background: color-mix(in srgb, var(--death) 75%, transparent); }
-.gap.stop { background: repeating-linear-gradient(45deg, #555 0 4px, #3a3a3a 4px 8px); }
+.gap.stop, .gap.down { background: repeating-linear-gradient(45deg, #555 0 4px, #3a3a3a 4px 8px); }
 .gap.dead { background: #2a2a2a; }
 .gap span { position: absolute; left: 2px; top: -3px; font-size: 11px; line-height: 16px; font-weight: 700; color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
-.gap.stop span, .gap.dead span { color: #ccc; font-weight: 400; }
+.gap.stop span, .gap.down span, .gap.dead span { color: #ccc; font-weight: 400; }
 .lg.idle { background: var(--death); border-radius: 2px; }
 .gcd-summary { color: var(--muted); }
 /* 身位：GCD 圖示右下角的 ✔／✘ */

@@ -677,6 +677,7 @@ async function fightData(fightId, playerId) {
     duration: raw.duration,
     preStart: Math.min(0, ...casts.map((c) => c.castStart ?? c.t)),
     phases: raw.phases,
+    down: raw.down || [],
     casts,
     boss: raw.boss.map(decorate),
     deaths: raw.deaths,
@@ -818,6 +819,7 @@ function renderGcdSummary(ga) {
   const parts = [ga.manual ? `GCD ${ga.gcd.toFixed(2)} 秒（自己填的）` : `GCD 約 ${ga.gcd.toFixed(2)} 秒（推算）`, `共 ${ga.count} 個 GCD`];
   parts.push(ga.idleCount ? `空轉 ${ga.idleCount} 次、合計 ${ga.idleTotal.toFixed(1)} 秒` : '沒有空轉');
   if (ga.stops) parts.push(`停手 ${ga.stops} 次（轉場等，不算空轉）`);
+  if (ga.downs) parts.push(`打不到敵人 ${ga.downs} 段（不算空轉）`);
   const pos = state.data.casts.filter((c) => c.positional);
   if (pos.length) {
     const hit = pos.filter((c) => c.positional.ok).length;
@@ -921,14 +923,18 @@ function renderTimeline() {
   parts.push(`<div class="lane gcd">${gh}</div>`);
 
   // GCD 間隔：每兩個 GCD 之間一段，空轉標紅色、停手（轉場等）灰色、死亡中暗色
-  const ga = analyzeGcd(d.casts, d.deaths, state.playerId, manualGcd());
+  const ga = analyzeGcd(d.casts, d.deaths, state.playerId, manualGcd(), d.down);
   let gp = '';
   for (const g of ga.gaps) {
     const w = (g.to - g.from) * px;
     const label =
-      g.kind === 'idle' ? `+${g.idle.toFixed(1)}` : g.kind === 'stop' ? `停手 ${g.actual.toFixed(0)}s` : g.kind === 'dead' ? '死亡' : '';
+      g.kind === 'idle' ? `+${g.idle.toFixed(1)}` : g.kind === 'stop' ? `停手 ${g.actual.toFixed(0)}s` : g.kind === 'down' ? '打不到' : g.kind === 'dead' ? '死亡' : '';
     const why =
-      g.kind === 'idle' ? `空轉 ${g.idle.toFixed(2)} 秒` : g.kind === 'stop' ? '停手（可能是轉場或 Boss 無法攻擊）' : g.kind === 'dead' ? '死亡中' : g.kind === 'pre' ? '開打前' : '正常';
+      g.kind === 'idle'
+        ? `空轉 ${g.idle.toFixed(2)} 秒${g.downSec ? `（已扣掉 ${g.downSec.toFixed(1)} 秒打不到敵人的時間）` : ''}`
+        : g.kind === 'stop' ? '停手（可能是轉場或 Boss 無法攻擊）'
+        : g.kind === 'down' ? '不算空轉：這段時間整個隊伍都沒打中敵人（轉場、Boss 無法攻擊等）'
+        : g.kind === 'dead' ? '死亡中' : g.kind === 'pre' ? '開打前' : '正常';
     const title = `${fmtDur(g.from, true)}～${fmtDur(g.to, true)}  ${g.prev} → ${g.next}\n間隔 ${g.actual.toFixed(2)} 秒，最快 ${g.expected.toFixed(2)} 秒 → ${why}`;
     gp += `<div class="ev gap ${g.kind}" data-t="${g.from}" style="left:${X(g.from)}px;width:${Math.max(1, w - 1)}px" title="${esc(title)}">${label && w > 24 ? `<span>${esc(label)}</span>` : ''}</div>`;
   }

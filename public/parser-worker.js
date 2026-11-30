@@ -94,6 +94,7 @@ function fight(fightId, playerId) {
     playerId,
     duration: rel(f.endTime),
     phases: f.phases,
+    down: f.down,
     mine: f.friendly.filter((c) => c.src === playerId || c.owner === playerId).map(cast),
     boss: f.enemy.map((c) => ({ ...cast(c), pet: undefined })),
     deaths: f.deaths.map((d) => deathOut(d, f)),

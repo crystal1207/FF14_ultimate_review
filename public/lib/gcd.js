@@ -6,6 +6,7 @@
 // - 讀條被 即刻詠唱、連續詠唱 等縮短時，log 裡看得到實際讀條時間，所以用實際值
 
 export const IDLE_MIN = 0.3; // 比理論間隔慢這麼多才算空轉（網路延遲、能力技穿插通常在這以內）
+export const DOWN_PAD = 1; // 打不到敵人的時段前後各放寬幾秒
 export const STOP_MIN = 8; // 空了這麼久通常是轉場或 Boss 無法攻擊，另外標成「停手」
 
 // GCD 鎖定時間和 XIVAPI 冷卻欄位不同的技能（秒，不受技速／詠速影響）
@@ -31,14 +32,15 @@ const median = (a) => {
 
 // casts：時間軸上的技能（已含 XIVAPI 的 recast／gcd），deaths：這一把的死亡
 // gcdOverride：使用者自己填的 GCD 秒數（2.5 秒技能的實際冷卻）；沒填就自動推算
-export function analyzeGcd(casts, deaths, playerId, gcdOverride = null) {
+// down：整個隊伍打不到敵人的時段 [[開始, 結束], …]，落在裡面的等待不算空轉
+export function analyzeGcd(casts, deaths, playerId, gcdOverride = null, down = []) {
   const list = casts
     .filter((c) => c.gcd && c.kind !== 'pet' && !c.cancelled)
     .map((c) => ({ ...c, start: c.castStart ?? c.t, castTime: c.castStart != null ? Math.max(0, c.t - c.castStart) : 0 }))
     .sort((a, b) => a.start - b.start);
   // 同一個技能被記兩次（間隔極短）時只留第一個
   const gcds = list.filter((c, i) => i === 0 || c.start - list[i - 1].start > 0.4);
-  if (gcds.length < 2) return { speed: null, gcd: null, gaps: [], idleCount: 0, idleTotal: 0, stops: 0, manual: false };
+  if (gcds.length < 2) return { speed: null, gcd: null, gaps: [], idleCount: 0, idleTotal: 0, stops: 0, downs: 0, manual: false };
 
   // 推算技速／詠速：基礎 2.5 秒、沒有長讀條的 GCD，接著下一個 GCD 的常見間隔
   const samples = [];
@@ -62,13 +64,23 @@ export function analyzeGcd(casts, deaths, playerId, gcdOverride = null) {
     const recast = gcdLock(a, speed);
     const expected = Math.max(recast, a.castTime > 0 ? a.castTime + 0.1 : 0);
     const actual = b.start - a.start;
-    const idle = actual - expected;
+    let idle = actual - expected;
+    let downSec = 0;
     let kind = 'ok';
     if (a.start < 0) kind = 'pre'; // 開打前（倒數時的起手）不算
     else if (myDeaths.some((t) => t > a.start && t < b.start)) kind = 'dead';
     else if (idle >= STOP_MIN) kind = 'stop';
-    else if (idle >= IDLE_MIN) kind = 'idle';
-    gaps.push({ from: a.start, to: b.start, expected, actual, idle, kind, prev: a.name, next: b.name });
+    else if (idle >= IDLE_MIN) {
+      // 等待的那一段（冷卻轉好之後到按下一個 GCD）如果碰到打不到敵人的時段，扣掉重疊的部分
+      const waitFrom = a.start + expected;
+      // 前後各多算 DOWN_PAD 秒：Boss 消失前通常已經打不到，重新出現後也要時間重新選目標
+      for (const [s, e] of down) downSec += Math.max(0, Math.min(e + DOWN_PAD, b.start) - Math.max(s - DOWN_PAD, waitFrom));
+      if (downSec > 0) {
+        idle -= downSec;
+        kind = idle >= IDLE_MIN ? 'idle' : 'down';
+      } else kind = 'idle';
+    }
+    gaps.push({ from: a.start, to: b.start, expected, actual, idle, downSec, kind, prev: a.name, next: b.name });
   }
   const idles = gaps.filter((g) => g.kind === 'idle');
   return {
@@ -80,5 +92,6 @@ export function analyzeGcd(casts, deaths, playerId, gcdOverride = null) {
     idleCount: idles.length,
     idleTotal: idles.reduce((s, g) => s + g.idle, 0),
     stops: gaps.filter((g) => g.kind === 'stop').length,
+    downs: gaps.filter((g) => g.kind === 'down').length,
   };
 }
