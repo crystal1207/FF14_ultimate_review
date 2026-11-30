@@ -264,11 +264,23 @@ async function pickDir() {
     state.dir = dir;
     await saveHandle('logDir', dir);
     await refreshLogList();
-    if (!state.logs.some((l) => l.handle)) banner(`「${dir.name}」裡沒有 Network_*.log。ACT 的 log 通常在 %APPDATA%\\Advanced Combat Tracker\\FFXIVLogs。`, 'info');
+    if (!state.logs.some((l) => l.handle)) banner(`「${dir.name}」裡沒有 Network_*.log。請選 ACT／IINACT 存 log 的資料夾。`, 'info');
     else banner(null);
   } catch (e) {
-    if (e.name !== 'AbortError') banner('無法開啟資料夾：' + e.message);
+    // Chrome 擋下 AppData 時只會跳它自己的提示，網頁收到的只是「取消」，所以取消時都提醒一次
+    if (e.name === 'AbortError') banner(SYS_DIR_HINT, 'info');
+    else banner('無法開啟資料夾：' + e.message + '　' + SYS_DIR_HINT, 'info');
   }
+}
+// ACT 預設把 log 存在 %APPDATA%（C:\Users\你\AppData\Roaming），Chrome／Edge 不讓網頁讀那裡
+const SYS_DIR_HINT =
+  '如果瀏覽器說資料夾「含有系統檔案」無法開啟：ACT 預設把 log 存在 C:\\Users\\你的名字\\AppData 裡，Chrome／Edge 不允許網頁讀取那裡，這是瀏覽器的限制。' +
+  '解法一（推薦）：到 ACT 的 Plugins → FFXIV Settings，把 log 存放位置改到別的資料夾（例如 D:\\ACTLogs 或「文件」裡），再按「選擇資料夾…」選新位置。' +
+  '解法二：按「選擇檔案…」直接選 Network_*.log（單一檔案不會被擋，但 ACT 寫入新內容後要再選一次同一個檔案）。';
+
+// 「選擇檔案…」拿到的檔案是快照，ACT 之後寫入新內容就讀不到了，要重新選
+async function fileStale(f) {
+  try { await f.slice(Math.max(0, f.size - 1)).arrayBuffer(); return false; } catch { return true; }
 }
 
 // ---------- 背景解析 ----------
@@ -314,6 +326,9 @@ async function loadAll() {
   const t0 = performance.now();
   try {
     let file = entry.file;
+    if (file && !entry.sample && (await fileStale(file))) {
+      throw new Error('這個 log 在選取之後被 ACT 寫入了新內容，瀏覽器不讓網頁讀更新後的檔案。請按「選擇檔案…」重新選一次同一個檔案（或把 ACT 的 log 位置改到 AppData 以外，改用「選擇資料夾…」）。');
+    }
     if (entry.handle) {
       if (!(await ensurePermission(state.dir, true))) throw new Error('沒有讀取資料夾的權限，請重新按「選擇資料夾…」。');
       file = await entry.handle.getFile(); // 每次重新取得，ACT 還在記錄時能讀到最新內容
@@ -1092,7 +1107,19 @@ $('noteImport').addEventListener('change', async () => {
 
 // ---------- 事件繫結 ----------
 $('loadForm').addEventListener('submit', (e) => { e.preventDefault(); loadAll(); });
-$('refreshBtn').addEventListener('click', async () => { await refreshLogList({ ask: true }); if (state.report) loadAll(); });
+$('refreshBtn').addEventListener('click', async () => {
+  // 用「選擇檔案…」開的 log 更新後讀不到，直接請使用者重選，選完自動載入
+  const cur = state.logs[Number($('logSel').value)];
+  if (cur?.file && !cur.sample && (await fileStale(cur.file))) {
+    reloadAfterPick = true;
+    banner('log 有新內容：請在跳出的視窗再選一次同一個 Network_*.log，選完會自動重新載入。', 'info');
+    $('fileInput').click();
+    return;
+  }
+  await refreshLogList({ ask: true });
+  if (state.report) loadAll();
+});
+let reloadAfterPick = false;
 $('pickDirBtn').hidden = !canPickDir;
 $('pickDirBtn').addEventListener('click', pickDir);
 $('pickFileBtn').addEventListener('click', () => $('fileInput').click());
@@ -1102,12 +1129,13 @@ $('fileInput').addEventListener('change', () => {
   state.logs = [{ name: f.name, size: f.size, mtime: f.lastModified, file: f }, ...state.logs.filter((l) => !l.file)];
   renderLogList();
   $('fileInput').value = '';
+  if (reloadAfterPick) { reloadAfterPick = false; loadAll(); }
 });
 $('sampleBtn').addEventListener('click', async () => {
   try {
     const blob = await (await fetch('sample/Network_sample.log')).blob();
     const f = new File([blob], 'Network_sample.log', { lastModified: Date.now() });
-    state.logs = [{ name: f.name, size: f.size, mtime: f.lastModified, file: f }, ...state.logs.filter((l) => !l.file)];
+    state.logs = [{ name: f.name, size: f.size, mtime: f.lastModified, file: f, sample: true }, ...state.logs.filter((l) => !l.file)];
     renderLogList();
     $('videoInput').value = '';
     loadAll();
