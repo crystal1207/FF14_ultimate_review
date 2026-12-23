@@ -195,7 +195,7 @@ function createPlayer(videoId, { clean = false, start = 0 } = {}) {
       playerVars: vars,
       events: {
         onReady: () => { updateVideoLen(); resolve(); },
-        onStateChange: (e) => { $('playBtn').textContent = e.data === YT.PlayerState.PLAYING ? '❚❚' : '▶︎'; },
+        onStateChange: (e) => { updateVideoLen(); $('playBtn').textContent = e.data === YT.PlayerState.PLAYING ? '❚❚' : '▶︎'; },
         onError: (e) => banner(`YouTube 播放器錯誤（代碼 ${e.data}）。私人影片無法嵌入，請把影片設成「不公開」。`),
       },
     });
@@ -208,7 +208,7 @@ function updateVideoLen() {
   const len = playerReady() ? player.getDuration() : 0;
   if (!(len > 0) || Math.abs(len - state.videoLen) < 1) return;
   state.videoLen = len;
-  if (state.report && state.cal) { refreshFilters(); fillCalDate(); }
+  if (state.report && state.cal) { refreshFilters(); fillCalDate(); rematchCalDate(); }
 }
 const playerReady = () => player && typeof player.getCurrentTime === 'function';
 const isPlaying = () => playerReady() && player.getPlayerState?.() === YT.PlayerState.PLAYING;
@@ -358,14 +358,15 @@ async function loadAll() {
   state.fight = null;
   state.fightId = null;
 
+  const sameVideo = videoId && videoId === state.videoId;
   if (videoId) {
-    if (videoId !== state.videoId) {
+    if (!sameVideo) {
       state.videoId = videoId;
       state.videoLen = 0;
       createPlayer(videoId);
     }
     state.cal = storeGet('cal:' + videoId);
-    updateVideoLen();
+    if (sameVideo) updateVideoLen(); // 換影片時播放器還回報舊影片的長度，等它載入好再更新
   } else {
     state.videoId = null;
     state.cal = null;
@@ -378,6 +379,7 @@ async function loadAll() {
     banner('這部影片還沒校正：先在左上選日期、在左邊點一把這部影片裡打的場次，再打開「時間校正」按「讀取畫面時鐘自動校正」。', 'info');
     $('calPanel').open = true;
   }
+  rematchCalDate();
 }
 
 // 重新整理日期／副本篩選與場次列表
@@ -432,7 +434,9 @@ function fillCalDate() {
   hint.innerHTML = `影片日期：<b>${s0.getMonth() + 1}/${s0.getDate()} ${fmtClock(s0.getTime()).slice(0, 5)} 開始</b><br>場次對不上？<a href="#" id="fixDateLink">點這裡手動改日期</a>`;
   const len = state.videoLen || 0;
   const opts = [];
-  for (let k = -2; k <= 2; k++) {
+  // 前後兩天，加上這份 log 裡同一時段有打本的所有日期
+  const days = new Set([-2, -1, 0, 1, 2, ...(len ? calDayCounts().keys() : [])]);
+  for (const k of [...days].sort((a, b) => a - b)) {
     const start = videoToWall(0) + k * DAY_MS;
     const d = new Date(start);
     const n = len ? fightsBetween(start, start + len * 1000) : null;
@@ -440,6 +444,31 @@ function fillCalDate() {
   }
   $('calDateSel').innerHTML = opts.join('');
   $('calDateSel').value = '0';
+}
+// 這份 log 裡，影片時段往前／往後移幾天會有場次：移幾天 -> 幾把
+function calDayCounts() {
+  const [lo, hi] = videoRange();
+  const out = new Map();
+  for (const f of state.report.fights) {
+    const near = Math.round((fightWall(f, 0) - lo) / DAY_MS);
+    for (const k of [near - 1, near, near + 1]) {
+      if (out.has(k)) continue;
+      const n = fightsBetween(lo + k * DAY_MS, hi + k * DAY_MS);
+      if (n) out.set(k, n);
+    }
+  }
+  return out;
+}
+// 校正記住的日期在這份 log 裡沒有場次（例如之前用別天的 log 校正過）：時鐘的時間沿用，日期改配場次最多的那一天
+function rematchCalDate() {
+  if (!state.cal || !state.report || !videoRange()) return;
+  const counts = calDayCounts();
+  if (counts.has(0) || !counts.size) return;
+  const [k] = [...counts].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  const label = () => { const d = new Date(videoToWall(0)); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const from = label();
+  shiftCalDays(k);
+  banner(`這部影片之前校正成 ${from}，但這份 log 那天的影片時段沒有場次，已改成 ${label()}。不對的話請在「時間校正」的「日期」選單修改。`, 'info');
 }
 function shiftCalDays(k) {
   const c = state.cal;
