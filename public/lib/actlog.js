@@ -122,7 +122,29 @@ export function createParser({ title = 'log' } = {}) {
       friendly: p.friendly,
       enemy: p.enemy,
       deaths: p.deaths,
+      wipeTime: p.kill ? p.end : wipeTime(p, players),
     };
+  }
+
+  // 滅團的時間：最後一波「15 秒內隊伍倒了一半」倒到一半的那一刻。
+  // 大家倒了之後，常會有人撐幾十秒才全滅，用紀錄結束的時間算會錯過滅團的原因。
+  // 結束前 60 秒內沒有這種情況（例如主動重來）就用紀錄結束的時間
+  function wipeTime(p, players) {
+    const need = Math.max(2, Math.ceil(players.length / 2));
+    const list = p.deaths.filter((d) => players.includes(d.target) && d.ts >= p.end - 60_000);
+    let end = null; // 這一波最後一個人倒下的時間
+    for (let i = list.length - 1; i >= 0; i--) {
+      const wave = list.filter((d) => d.ts <= list[i].ts && d.ts > list[i].ts - 15_000);
+      if (new Set(wave.map((d) => d.target)).size >= need) { end = list[i].ts; break; }
+    }
+    if (end == null) return p.end;
+    const dead = new Set();
+    for (const d of list) {
+      if (d.ts <= end - 15_000 || d.ts > end) continue;
+      dead.add(d.target);
+      if (dead.size >= need) return Math.min(p.end, d.ts);
+    }
+    return p.end;
   }
 
   // Boss 無法選取的時段（log 的 34 行）：所有主要敵人（最大 HP 達最高者 30% 以上）都不能選取、也沒有在打小怪的時間。

@@ -25,6 +25,7 @@ const state = {
   events: [],
   px: Number(lsGet('zoom', 18)),
   lead: Number(lsGet('lead', 3)),
+  pullJump: lsGet('pullJump', 'wipe'), // 點左邊場次時跳到哪裡：wipe（滅團前 30 秒）／start（開打前）
   follow: true,
   autoSwitch: true,
   loadingFight: 0,
@@ -601,6 +602,13 @@ function markActivePull() {
 }
 
 // ---------- 選取一把 ----------
+const WIPE_LEAD = 30; // 滅團前幾秒
+// 點場次時要跳到這一把的第幾秒；打不到 30 秒就滅團的，從開打前開始看
+function pullJumpT(f) {
+  const start = -Math.max(state.lead, 3);
+  if (state.pullJump !== 'wipe') return start;
+  return Math.max(start, (f.wipeTime - f.startTime) / 1000 - WIPE_LEAD);
+}
 async function selectFight(id, { seek = true } = {}) {
   const f = state.report.fights.find((x) => x.id === id);
   if (!f) return;
@@ -609,10 +617,15 @@ async function selectFight(id, { seek = true } = {}) {
   markActivePull();
   loadNote();
   if (seek) {
-    if (state.cal) seekVideo(wallToVideo(fightWall(f, 0)) - Math.max(state.lead, 3));
+    if (state.cal) seekVideo(wallToVideo(fightWall(f, pullJumpT(f))));
     else needCal();
   }
   await loadFightData();
+  // 影片暫停或沒有影片時，時間軸不會自己捲動，直接捲到要看的地方
+  if (seek && state.follow && state.fightId === id && state.data?.fightId === id) {
+    const sc = $('tlScroll');
+    sc.scrollLeft = (Math.max(state.t0, pullJumpT(f)) - state.t0) * state.px - sc.clientWidth * 0.3;
+  }
 }
 
 async function loadFightData() {
@@ -1259,6 +1272,8 @@ $('zoom').addEventListener('input', () => {
 });
 $('leadSel').value = String(state.lead);
 $('leadSel').addEventListener('change', () => { state.lead = Number($('leadSel').value); lsSet('lead', state.lead); });
+$('pullJump').value = state.pullJump === 'start' ? 'start' : 'wipe';
+$('pullJump').addEventListener('change', () => { state.pullJump = $('pullJump').value; lsSet('pullJump', state.pullJump); });
 $('follow').addEventListener('change', () => { state.follow = $('follow').checked; });
 $('autoSwitch').addEventListener('change', () => { state.autoSwitch = $('autoSwitch').checked; });
 $('rateSel').addEventListener('change', () => { if (playerReady()) player.setPlaybackRate(Number($('rateSel').value)); });

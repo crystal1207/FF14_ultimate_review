@@ -66,6 +66,7 @@ function summary(r) {
       name: f.zone,
       startTime: f.startTime - r.startTime,
       endTime: f.endTime - r.startTime,
+      wipeTime: f.wipeTime - r.startTime,
       kill: f.kill,
       boss: f.boss,
       players: f.players,
