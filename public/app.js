@@ -25,6 +25,7 @@ const state = {
   playerId: null,
   notes: {},
   events: [],
+  compare: [], // 並排對比的軸：{ label, job, name, data, ga, shift }
   px: Number(lsGet('zoom', 18)),
   lead: Number(lsGet('lead', 3)),
   pullJump: lsGet('pullJump', 'wipe'), // 點左邊場次時跳到哪裡：wipe（滅團前 30 秒）／start（開打前）
@@ -703,8 +704,8 @@ async function loadFightData() {
 }
 
 // 從背景解析程式拿這一把的事件，再用 XIVAPI 補上技能分類與圖示
-async function fightData(fightId, playerId) {
-  const raw = state.online ? await state.online.fight(fightId, playerId) : await rpc({ type: 'fight', fightId, playerId });
+async function fightData(fightId, playerId, online = state.online) {
+  const raw = online ? await online.fight(fightId, playerId) : await rpc({ type: 'fight', fightId, playerId });
   // 道具（爆發藥等）和技能分開查；坐騎召喚直接略過
   const mine = raw.mine.filter((c) => !isMountAbility(c.id));
   const itemOf = new Map(mine.map((c) => [c, itemFromAbility(c.id)]).filter(([, it]) => it));
@@ -934,13 +935,77 @@ function assignRows(items, startOf, endOf, maxRows) {
   });
 }
 
+// 畫時間軸的各列。X：把「這一把的第幾秒」換成畫面位置；shift：對比軸往後移了幾秒，
+// data-t 一律用主時間軸的秒數，點了影片才會跳對地方
+function bossLane(boss, X, shift = 0) {
+  const px = state.px;
+  // 讀條長度畫成色條，重疊時分到兩列
+  const rows = assignRows(
+    boss,
+    (c) => X(c.castStart ?? c.t),
+    (c) => Math.max(X(c.t), X(c.castStart ?? c.t) + 6 + Math.min(c.name.length * 11, 140)),
+    2
+  );
+  let h = '';
+  boss.forEach((c, i) => {
+    const s = c.castStart ?? c.t - 0.3;
+    const w = Math.max(4, (c.t - s) * px);
+    h += `<div class="ev boss-bar${c.cancelled ? ' cancelled' : ''}" data-t="${s + shift}" style="left:${X(s)}px;width:${w}px;top:${3 + rows[i] * 21}px" title="${esc(tip(c, 'Boss'))}"><span>${esc(c.name)}</span></div>`;
+  });
+  return `<div class="lane boss">${h}</div>`;
+}
+function gcdLane(casts, X, shift = 0) {
+  const px = state.px;
+  let h = '';
+  for (const c of casts.filter((c) => c.kind === 'gcd' || c.kind === 'other')) {
+    if (c.castStart != null && !c.cancelled && c.t > c.castStart) {
+      h += `<div class="cast-bar" style="left:${X(c.castStart)}px;width:${(c.t - c.castStart) * px}px"></div>`;
+    }
+    const half = px < 9 ? 1 : 12;
+    h += `<div class="ev${c.cancelled ? ' cancelled' : ''}" data-t="${c.t + shift}" style="left:${X(c.t) - half}px;top:4px" title="${esc(tip(c, KIND_LABEL[c.kind]))}">${iconHtml(c)}${posMark(c)}</div>`;
+  }
+  return `<div class="lane gcd">${h}</div>`;
+}
+// GCD 間隔：每兩個 GCD 之間一段，空轉標紅色、停手（轉場等）灰色、死亡中暗色
+function gapLane(ga, X, shift = 0) {
+  let h = '';
+  for (const g of ga.gaps) {
+    const w = (g.to - g.from) * state.px;
+    const label =
+      g.kind === 'idle' ? `+${g.idle.toFixed(1)}` : g.kind === 'stop' ? `停手 ${g.actual.toFixed(0)}s` : g.kind === 'down' ? '打不到' : g.kind === 'dead' ? '死亡' : '';
+    const why =
+      g.kind === 'idle'
+        ? `空轉 ${g.idle.toFixed(2)} 秒${g.downSec ? `（已扣掉 ${g.downSec.toFixed(1)} 秒打不到敵人的時間）` : ''}`
+        : g.kind === 'stop' ? '停手（可能是轉場或 Boss 無法攻擊）'
+        : g.kind === 'down' ? '不算空轉：這段時間 Boss 無法選取（或整個隊伍都打不到敵人）'
+        : g.kind === 'dead' ? '死亡中' : g.kind === 'pre' ? '開打前' : '正常';
+    const title = `${fmtDur(g.from, true)}～${fmtDur(g.to, true)}  ${g.prev} → ${g.next}\n間隔 ${g.actual.toFixed(2)} 秒，最快 ${g.expected.toFixed(2)} 秒 → ${why}`;
+    h += `<div class="ev gap ${g.kind}" data-t="${g.from + shift}" style="left:${X(g.from)}px;width:${Math.max(1, w - 1)}px" title="${esc(title)}">${label && w > 24 ? `<span>${esc(label)}</span>` : ''}</div>`;
+  }
+  return `<div class="lane gap">${h}</div>`;
+}
+// oGCD、寵物技能和爆發藥（太擠時分兩列）
+function ogcdLane(casts, X, shift = 0) {
+  const px = state.px;
+  const list = casts.filter((c) => c.kind === 'ogcd' || c.kind === 'pet' || c.kind === 'item');
+  const size = px < 9 ? 4 : 22;
+  const rows = assignRows(list, (c) => X(c.t) - size / 2, (c) => X(c.t) + size / 2 + 1, 2);
+  let h = '';
+  list.forEach((c, i) => {
+    h += `<div class="ev${c.cancelled ? ' cancelled' : ''}" data-t="${c.t + shift}" style="left:${X(c.t) - (px < 9 ? 1 : 10)}px;top:${2 + rows[i] * 23}px" title="${esc(tip(c, KIND_LABEL[c.kind]))}">${iconHtml(c)}</div>`;
+  });
+  return `<div class="lane ogcd">${h}</div>`;
+}
+
 function renderTimeline() {
   const d = state.data;
   const px = state.px;
-  const t0 = Math.floor(Math.min(0, d.preStart) - 1); // 開打前的起手也要畫出來
+  const tracks = state.compare;
+  const t0 = Math.floor(Math.min(0, d.preStart, ...tracks.map((k) => k.data.preStart + k.shift)) - 1); // 開打前的起手也要畫出來
+  const tEnd = Math.max(d.duration, ...tracks.map((k) => k.data.duration + k.shift));
   state.t0 = t0;
   const X = (t) => (t - t0) * px;
-  const W = Math.max(400, Math.ceil(X(d.duration)) + 60);
+  const W = Math.max(400, Math.ceil(X(tEnd)) + 60);
   const canvas = $('tlCanvas');
   canvas.style.width = W + 'px';
   const parts = [];
@@ -949,7 +1014,7 @@ function renderTimeline() {
   const step = [5, 10, 15, 30, 60, 120].find((s) => s * px >= 64) || 120;
   const minor = step >= 30 ? step / 3 : step / 5;
   let ruler = '';
-  for (let t = Math.ceil(t0 / minor) * minor; t <= d.duration + 0.01; t += minor) {
+  for (let t = Math.ceil(t0 / minor) * minor; t <= tEnd + 0.01; t += minor) {
     const major = Math.abs(t / step - Math.round(t / step)) < 1e-6;
     ruler += `<div class="tick${major ? '' : ' minor'}" style="left:${X(t)}px">${major ? fmtDur(t) : ''}</div>`;
   }
@@ -963,63 +1028,12 @@ function renderTimeline() {
   });
   parts.push(`<div class="lane phase">${ph}</div>`);
 
-  // Boss 招式（讀條長度畫成色條，重疊時分到兩列）
-  const boss = d.boss;
-  const bossRows = assignRows(
-    boss,
-    (c) => X(c.castStart ?? c.t),
-    (c) => Math.max(X(c.t), X(c.castStart ?? c.t) + 6 + Math.min(c.name.length * 11, 140)),
-    2
-  );
-  let bh = '';
-  boss.forEach((c, i) => {
-    const s = c.castStart ?? c.t - 0.3;
-    const w = Math.max(4, (c.t - s) * px);
-    bh += `<div class="ev boss-bar${c.cancelled ? ' cancelled' : ''}" data-t="${s}" style="left:${X(s)}px;width:${w}px;top:${3 + bossRows[i] * 21}px" title="${esc(tip(c, 'Boss'))}"><span>${esc(c.name)}</span></div>`;
-  });
-  parts.push(`<div class="lane boss">${bh}</div>`);
-
-  // 我的 GCD
-  const gcd = d.casts.filter((c) => c.kind === 'gcd' || c.kind === 'other');
-  let gh = '';
-  for (const c of gcd) {
-    if (c.castStart != null && !c.cancelled && c.t > c.castStart) {
-      gh += `<div class="cast-bar" style="left:${X(c.castStart)}px;width:${(c.t - c.castStart) * px}px"></div>`;
-    }
-    const half = px < 9 ? 1 : 12;
-    gh += `<div class="ev${c.cancelled ? ' cancelled' : ''}" data-t="${c.t}" style="left:${X(c.t) - half}px;top:4px" title="${esc(tip(c, KIND_LABEL[c.kind]))}">${iconHtml(c)}${posMark(c)}</div>`;
-  }
-  parts.push(`<div class="lane gcd">${gh}</div>`);
-
-  // GCD 間隔：每兩個 GCD 之間一段，空轉標紅色、停手（轉場等）灰色、死亡中暗色
+  // 我的 Boss 招式、GCD、間隔、oGCD
   const ga = analyzeGcd(d.casts, d.deaths, state.playerId, manualGcd(), d.down);
-  let gp = '';
-  for (const g of ga.gaps) {
-    const w = (g.to - g.from) * px;
-    const label =
-      g.kind === 'idle' ? `+${g.idle.toFixed(1)}` : g.kind === 'stop' ? `停手 ${g.actual.toFixed(0)}s` : g.kind === 'down' ? '打不到' : g.kind === 'dead' ? '死亡' : '';
-    const why =
-      g.kind === 'idle'
-        ? `空轉 ${g.idle.toFixed(2)} 秒${g.downSec ? `（已扣掉 ${g.downSec.toFixed(1)} 秒打不到敵人的時間）` : ''}`
-        : g.kind === 'stop' ? '停手（可能是轉場或 Boss 無法攻擊）'
-        : g.kind === 'down' ? '不算空轉：這段時間 Boss 無法選取（或整個隊伍都打不到敵人）'
-        : g.kind === 'dead' ? '死亡中' : g.kind === 'pre' ? '開打前' : '正常';
-    const title = `${fmtDur(g.from, true)}～${fmtDur(g.to, true)}  ${g.prev} → ${g.next}\n間隔 ${g.actual.toFixed(2)} 秒，最快 ${g.expected.toFixed(2)} 秒 → ${why}`;
-    gp += `<div class="ev gap ${g.kind}" data-t="${g.from}" style="left:${X(g.from)}px;width:${Math.max(1, w - 1)}px" title="${esc(title)}">${label && w > 24 ? `<span>${esc(label)}</span>` : ''}</div>`;
-  }
-  parts.push(`<div class="lane gap">${gp}</div>`);
+  const boss = d.boss;
+  parts.push(bossLane(boss, X), gcdLane(d.casts, X), gapLane(ga, X), ogcdLane(d.casts, X));
   state.gcdStats = ga;
   renderGcdSummary(ga);
-
-  // 我的 oGCD 和寵物技能（太擠時分兩列）
-  const ogcd = d.casts.filter((c) => c.kind === 'ogcd' || c.kind === 'pet' || c.kind === 'item');
-  const size = px < 9 ? 4 : 22;
-  const oRows = assignRows(ogcd, (c) => X(c.t) - size / 2, (c) => X(c.t) + size / 2 + 1, 2);
-  let oh = '';
-  ogcd.forEach((c, i) => {
-    oh += `<div class="ev${c.cancelled ? ' cancelled' : ''}" data-t="${c.t}" style="left:${X(c.t) - (px < 9 ? 1 : 10)}px;top:${2 + oRows[i] * 23}px" title="${esc(tip(c, KIND_LABEL[c.kind]))}">${iconHtml(c)}</div>`;
-  });
-  parts.push(`<div class="lane ogcd">${oh}</div>`);
 
   // 死亡（全隊）
   let dh = '';
@@ -1033,6 +1047,7 @@ function renderTimeline() {
     lines += `<div class="death-line" style="left:${X(x.t)}px"></div>`;
   }
   parts.push(`<div class="lane death">${dh}</div>`);
+  tracks.forEach((k, i) => parts.push(trackLanes(k, i, X)));
 
   const pre = t0 < 0 ? `<div class="prepull" style="left:0;width:${X(0)}px" title="開打前"></div>` : '';
   canvas.innerHTML = pre + parts.join('') + lines + '<div class="playhead" id="playhead" hidden></div>';
@@ -1041,11 +1056,13 @@ function renderTimeline() {
     const msg = state.playerId ? '這一把沒有你的施放紀錄。' : `這一把隊伍裡沒有${jobName(state.job)}，請在上方「我的職業」選擇影片裡你玩的職業。`;
     canvas.insertAdjacentHTML('beforeend', `<div class="tl-empty" style="position:absolute;top:118px;left:8px">${esc(msg)}</div>`);
   }
+  renderCompareLabels();
+  renderCompareTable();
   renderPlayhead(true);
 }
 
 $('tlCanvas').addEventListener('click', (e) => {
-  if (!state.data) return;
+  if (!state.data || e.target.closest('.cmp-head')) return;
   const ev = e.target.closest('.ev');
   if (ev) { seekFightT(Number(ev.dataset.t) - state.lead); return; }
   if (e.target.closest('#laneRuler')) {
@@ -1190,6 +1207,214 @@ $('noteImport').addEventListener('change', async () => {
 
 // ---------- 事件繫結 ----------
 $('loadForm').addEventListener('submit', (e) => { e.preventDefault(); loadAll(); });
+// ---------- 並排對比 ----------
+// 對比軸接在主時間軸下面，共用時間刻度、縮放、捲動和播放位置。資料加入時就存一份，換場次或換 log 都還在
+const CMP_MAX = 4;
+const cmpReports = new Map(); // FFLogs 報告代碼 -> 開過的報告
+function trackLanes(k, i, X) {
+  const x = (t) => X(t + k.shift);
+  const who = `${jobName(k.job)} ${k.name}`;
+  const deaths = k.data.deaths.filter((v) => v.target === k.playerId)
+    .map((v) => `<div class="ev death-mark" data-t="${v.t + k.shift}" style="left:${x(v.t) - 4}px" title="${esc(`${fmtDur(v.t, true)}  死亡${v.ability ? `（${v.ability}）` : ''}`)}"><span>✝</span></div>`).join('');
+  return `<div class="cmp-track c${i % CMP_MAX}">
+    <div class="lane cmp-head"><div class="cmp-info" data-i="${i}">
+      <button type="button" data-cmp="del" title="移除這條軸">✕</button>
+      <b>${esc(who)}</b><span class="muted small">${esc(k.label)}</span>
+      <span class="small">移動 <input type="number" step="0.5" value="${k.shift.toFixed(1)}" class="cmp-shift" title="把這條軸往後（正）或往前（負）移幾秒"> 秒</span>
+      <button type="button" data-cmp="align" title="找出畫面中間的 Boss 招式，把這條軸的同一招移到同一個位置（轉階段時間不同時使用）">對齊畫面中的 Boss 招式</button>
+      <button type="button" data-cmp="reset" title="回到從開打起算">歸零</button>
+    </div></div>
+    ${bossLane(k.data.boss, x, k.shift)}${gcdLane(k.data.casts, x, k.shift)}${gapLane(k.ga, x, k.shift)}${ogcdLane(k.data.casts, x, k.shift)}
+    ${deaths}<div class="cmp-end" style="left:${x(k.data.duration)}px" title="這條軸到這裡結束"></div>
+  </div>`;
+}
+function renderCompareLabels() {
+  $('cmpLabels').innerHTML = state.compare.map((k, i) => `<div class="cmp-track c${i % CMP_MAX}"><div class="lane-label cmp-head">對比 ${i + 1}</div><div class="lane-label boss">Boss</div><div class="lane-label gcd">GCD</div><div class="lane-label gap">間隔</div><div class="lane-label ogcd">oGCD</div></div>`).join('');
+  $('cmpAdd').disabled = state.compare.length >= CMP_MAX;
+  $('cmpClear').hidden = !state.compare.length;
+}
+// 數字對照：整體數據，加上同職業的技能次數（只算到最短的那一把結束，長短不同才比得公平）
+function renderCompareTable() {
+  const box = $('cmpTable');
+  const d = state.data;
+  if (!state.compare.length || !d) { box.hidden = true; return; }
+  box.hidden = false;
+  const me = state.fight.players.find((p) => p.id === state.playerId);
+  const cols = [{ title: '主時間軸', name: me ? `${jobName(me.job)} ${me.name}` : '（沒有玩家）', job: me?.job, data: d, ga: state.gcdStats },
+    ...state.compare.map((k, i) => ({ title: `對比 ${i + 1}`, name: `${jobName(k.job)} ${k.name}`, job: k.job, data: k.data, ga: k.ga }))];
+  const pos = (c) => { const p = c.data.casts.filter((x) => x.positional); return p.length ? `${p.filter((x) => x.positional.ok).length}/${p.length}` : '—'; };
+  const stat = [
+    ['戰鬥長度', (c) => fmtDur(c.data.duration)],
+    ['GCD 秒數', (c) => (c.ga.gcd ? c.ga.gcd.toFixed(2) : '—')],
+    ['GCD 次數', (c) => c.ga.count ?? 0],
+    ['空轉', (c) => `${c.ga.idleCount} 次 ${c.ga.idleTotal.toFixed(1)} 秒`],
+    ['身位', pos],
+  ];
+  const same = cols.map((c) => Boolean(me) && c.job === me.job);
+  const n = same.filter(Boolean).length;
+  let skills = '';
+  let note = '沒有同職業的對比軸，所以只列整體數據。加入同職業的軸就會列出每個技能的次數。';
+  if (n > 1) {
+    const cut = Math.min(...cols.filter((c, i) => same[i]).map((c) => c.data.duration));
+    const rows = new Map();
+    cols.forEach((c, i) => {
+      if (!same[i]) return;
+      for (const x of c.data.casts) {
+        if (x.cancelled || x.kind === 'pet' || x.t > cut) continue;
+        const key = x.kind === 'item' ? 'item' : x.id;
+        if (!rows.has(key)) rows.set(key, { c: x, n: cols.map(() => 0) });
+        rows.get(key).n[i]++;
+      }
+    });
+    const order = { gcd: 0, other: 1, ogcd: 2, item: 3 };
+    skills = [...rows.values()]
+      .sort((a, b) => (order[a.c.kind] ?? 9) - (order[b.c.kind] ?? 9) || Math.max(...b.n) - Math.max(...a.n))
+      .map((r) => `<tr><th>${r.c.icon ? `<img src="${esc(r.c.icon)}" alt="" loading="lazy">` : ''}${esc(r.c.name)}</th>${r.n.map((v, i) => {
+        if (!same[i]) return '<td class="muted">—</td>';
+        const diff = i ? v - r.n[0] : 0;
+        return `<td>${v}${diff ? ` <span class="${diff > 0 ? 'more' : 'less'}">${diff > 0 ? '+' : '−'}${Math.abs(diff)}</span>` : ''}</td>`;
+      }).join('')}</tr>`).join('');
+    note = `技能次數只算開打後 ${fmtDur(cut)} 內（最短的那一把的長度）。小字是和主時間軸的差距。`;
+  }
+  $('cmpBody').innerHTML = `<table><thead><tr><th></th>${cols.map((c) => `<th>${esc(c.title)}<br><span class="muted">${esc(c.name)}</span></th>`).join('')}</tr></thead>
+    <tbody>${stat.map(([t, f]) => `<tr><th>${t}</th>${cols.map((c) => `<td>${esc(f(c))}</td>`).join('')}</tr>`).join('')}${skills}</tbody></table><p class="muted small">${note}</p>`;
+}
+// 重畫但停在原本看的位置
+function redrawCompare() {
+  if (!state.data) return;
+  const sc = $('tlScroll');
+  const at = sc.scrollLeft / state.px + state.t0;
+  renderTimeline();
+  sc.scrollLeft = (at - state.t0) * state.px;
+}
+// 畫面中間附近的 Boss 招式（同名的第幾次）→ 對比軸的同一招移到同一個位置
+function alignTrack(k) {
+  const sc = $('tlScroll');
+  const mid = (sc.scrollLeft + sc.clientWidth / 2) / state.px + state.t0;
+  const at = (c) => c.castStart ?? c.t;
+  const near = [...state.data.boss].sort((a, b) => Math.abs(at(a) - mid) - Math.abs(at(b) - mid));
+  for (const c of near.slice(0, 12)) {
+    const nth = state.data.boss.filter((x) => x.id === c.id && at(x) < at(c)).length;
+    const hit = k.data.boss.filter((x) => x.id === c.id).sort((a, b) => at(a) - at(b))[nth];
+    if (!hit) continue;
+    k.shift = Math.round((at(c) - at(hit)) * 10) / 10;
+    redrawCompare();
+    banner(`已用「${c.name}」（第 ${nth + 1} 次）對齊，這條軸移動 ${k.shift.toFixed(1)} 秒。`, 'info');
+    return;
+  }
+  banner('畫面附近的 Boss 招式在這條軸裡都找不到，請先捲到兩邊都有的招式，或手動輸入秒數。', 'info');
+}
+$('tlCanvas').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-cmp]');
+  if (!b) return;
+  const i = Number(b.closest('.cmp-info').dataset.i);
+  if (b.dataset.cmp === 'align') { alignTrack(state.compare[i]); return; }
+  if (b.dataset.cmp === 'del') state.compare.splice(i, 1);
+  else state.compare[i].shift = 0;
+  redrawCompare();
+});
+$('tlCanvas').addEventListener('change', (e) => {
+  if (!e.target.matches('.cmp-shift')) return;
+  state.compare[Number(e.target.closest('.cmp-info').dataset.i)].shift = Number(e.target.value) || 0;
+  redrawCompare();
+});
+$('cmpClear').addEventListener('click', () => { state.compare = []; redrawCompare(); });
+
+// 加入對比軸的視窗：選來源 → 場次 → 玩家
+let cmpSrc = null; // { report, fights, online, label(f, i) }
+function cmpError(msg) { $('cmpErr').textContent = msg || ''; $('cmpErr').hidden = !msg; }
+function fillCmpFights(src, want = null) {
+  cmpSrc = src;
+  $('cmpFight').innerHTML = src ? src.fights.map((f, i) => `<option value="${f.id}">${esc(`${src.no(f, i)} ${f.kill || !f.boss ? `${f.name}　${fightLabel(f).text}` : fightLabel(f).text}　${fmtDur((f.endTime - f.startTime) / 1000)}`)}</option>`).join('') : '';
+  if (src) {
+    const pick = want === 'last' ? src.fights.at(-1) : src.fights.find((f) => f.id === want) || src.fights.find((f) => f.kill) || src.fights[0];
+    if (pick) $('cmpFight').value = String(pick.id);
+  }
+  fillCmpPlayers();
+}
+function fillCmpPlayers() {
+  const f = cmpSrc?.fights.find((x) => x.id === Number($('cmpFight').value));
+  const mine = (p) => !cmpSrc.url && f.id === state.fightId && p.id === state.playerId; // 主時間軸已經是這個人
+  const list = f ? f.players.filter((p) => p.job && !mine(p)) : [];
+  $('cmpPlayer').innerHTML = list.map((p) => `<option value="${p.id}">${esc(`${jobName(p.job)}　${p.name}`)}</option>`).join('');
+  const same = list.find((p) => p.job === state.job);
+  if (same) $('cmpPlayer').value = String(same.id);
+  $('cmpFight').disabled = !cmpSrc;
+  $('cmpPlayer').disabled = $('cmpOk').disabled = !list.length;
+}
+function cmpSourceChanged() {
+  const online = $('cmpFrom').value === 'ffl';
+  $('cmpUrlRow').hidden = !online;
+  cmpError('');
+  if (online) {
+    $('cmpLoad').textContent = ffl.loggedIn() ? '讀取' : '登入 FFLogs';
+    if (!ffl.loggedIn()) cmpError('要先登入 FFLogs。登入會離開這一頁，回來後 log 檔要再載入一次。');
+    fillCmpFights(null);
+  } else fillCmpFights({ fights: zoneFights(), online: state.online, no: (f, i) => `#${i + 1}` }, state.fightId);
+}
+$('cmpAdd').addEventListener('click', () => {
+  if (!state.report || !state.data) { banner('請先載入 log 或 FFLogs 報告並選一把，再加入對比。', 'info'); return; }
+  $('cmpFrom').value = 'ffl';
+  $('cmpUrl').value = lsGet('cmpUrl', '');
+  cmpSourceChanged();
+  $('cmpDlg').showModal();
+  $('cmpUrl').select();
+});
+$('cmpFrom').addEventListener('change', cmpSourceChanged);
+$('cmpFight').addEventListener('change', fillCmpPlayers);
+$('cmpClose').addEventListener('click', () => $('cmpDlg').close());
+let cmpToken = 0;
+async function loadCmpReport() {
+  const r = ffl.parseReportUrl($('cmpUrl').value);
+  if (!r) { cmpError('這不是 FFLogs 報告網址，應該像 https://www.fflogs.com/reports/7cXjhkaYGm3QRHTd?fight=11'); return; }
+  lsSet('cmpUrl', $('cmpUrl').value.trim());
+  if (!ffl.loggedIn()) {
+    lsSet('video', $('videoInput').value.trim());
+    const cur = state.logs[Number($('logSel').value)];
+    await ffl.login(cur?.ffl ? `https://www.fflogs.com/reports/${cur.ffl}?fight=${state.fightId}` : '');
+    return;
+  }
+  const token = ++cmpToken;
+  cmpError('');
+  fillCmpFights(null);
+  $('cmpLoad').disabled = true;
+  try {
+    const report = cmpReports.get(r.code) || (await ffl.openReport(r.code));
+    cmpReports.set(r.code, report);
+    if (token !== cmpToken || $('cmpFrom').value !== 'ffl') return;
+    if (!report.fights.length) throw new Error('這份報告沒有可以對比的場次。');
+    fillCmpFights({ fights: report.fights, online: report, url: true, no: (f) => `#${f.id}` }, r.fight);
+  } catch (e) {
+    if (token === cmpToken) cmpError(e.message);
+  } finally {
+    $('cmpLoad').disabled = false;
+  }
+}
+$('cmpLoad').addEventListener('click', loadCmpReport);
+$('cmpUrl').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); loadCmpReport(); } });
+$('cmpForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const src = cmpSrc;
+  const f = src?.fights.find((x) => x.id === Number($('cmpFight').value));
+  const p = f?.players.find((x) => String(x.id) === $('cmpPlayer').value);
+  if (!p || state.compare.length >= CMP_MAX) return;
+  $('cmpOk').disabled = true;
+  $('cmpOk').textContent = '讀取中…';
+  try {
+    const data = await fightData(f.id, p.id, src.online);
+    if (!data.casts.length) throw new Error('這個玩家在這一把沒有施放紀錄。');
+    const label = `${$('cmpFight').selectedOptions[0].textContent}${src.url ? '（FFLogs）' : ''}`;
+    state.compare.push({ label, job: p.job, name: p.name, playerId: p.id, data, ga: analyzeGcd(data.casts, data.deaths, p.id, null, data.down), shift: 0 });
+    $('cmpDlg').close();
+    redrawCompare();
+  } catch (err) {
+    cmpError('加入失敗：' + err.message);
+  } finally {
+    $('cmpOk').disabled = false;
+    $('cmpOk').textContent = '加入對比';
+  }
+});
+
 // ---------- FFLogs 報告 ----------
 async function startFflLogin(entry) {
   lsSet('video', $('videoInput').value.trim()); // 登入會離開這一頁，回來後要還原

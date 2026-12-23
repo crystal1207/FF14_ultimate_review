@@ -148,6 +148,12 @@
         </span>
       </div>
 
+      <div class="cmp-bar">
+        <button type="button" id="cmpAdd" title="把別人（或別把）的技能軸排在下面一起看，最多 4 條">＋ 並排對比</button>
+        <button type="button" id="cmpClear" class="ghost" hidden>清除對比</button>
+        <span class="muted small">貼上別人的 FFLogs 報告網址，把技能軸排在一起比較</span>
+      </div>
+
       <div id="timeline" class="timeline">
         <div class="tl-labels">
           <div class="lane-label ruler">時間</div>
@@ -157,11 +163,17 @@
           <div class="lane-label gap" title="每兩個 GCD 之間的間隔：紅色＝比最快能按的時間慢（空轉），灰色＝停手超過 8 秒（轉場等）">間隔</div>
           <div class="lane-label ogcd">oGCD</div>
           <div class="lane-label death">死亡</div>
+          <div id="cmpLabels"></div>
         </div>
         <div id="tlScroll" class="tl-scroll">
           <div id="tlCanvas" class="tl-canvas"></div>
         </div>
       </div>
+
+      <details id="cmpTable" class="cmp-table" open hidden>
+        <summary>對比數據</summary>
+        <div id="cmpBody"></div>
+      </details>
 
       <div class="notes">
         <div class="notes-head">
@@ -215,6 +227,7 @@
             <dt>2026/12/23</dt>
             <dd>
               <ul>
+                <li>新增並排對比：可以把不同人、不同場次的技能軸排在一起，並列出技能次數差異</li>
                 <li>可以貼 FFLogs 報告網址看時間軸，不用選 log 檔（要登入 FFLogs）</li>
                 <li>點左邊的場次可以直接跳到滅團前 30 秒（也可以改成跳到開打前）</li>
                 <li>換成別天的 log 時，影片日期會自動重新配對；「日期」選單可以選 log 裡的任何一天</li>
@@ -255,6 +268,29 @@
         <button type="submit" id="fflOpen" class="primary">讀取</button>
         <button type="button" id="fflClose">取消</button>
         <button type="button" id="fflLogout" class="ghost" hidden>登出 FFLogs</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="cmpDlg">
+    <h3>加入對比軸</h3>
+    <form id="cmpForm">
+      <label>來源
+        <select id="cmpFrom">
+          <option value="ffl">FFLogs 報告網址</option>
+          <option value="cur">目前開的 log／報告（別的玩家或別把）</option>
+        </select>
+      </label>
+      <div id="cmpUrlRow" class="cmp-url">
+        <input id="cmpUrl" placeholder="https://www.fflogs.com/reports/…?fight=11" autocomplete="off" aria-label="FFLogs 報告網址">
+        <button type="button" id="cmpLoad">讀取</button>
+      </div>
+      <p id="cmpErr" class="ffl-err small" hidden></p>
+      <label>場次 <select id="cmpFight"></select></label>
+      <label>玩家 <select id="cmpPlayer"></select></label>
+      <div class="ffl-btns">
+        <button type="submit" id="cmpOk" class="primary">加入對比</button>
+        <button type="button" id="cmpClose">取消</button>
       </div>
     </form>
   </dialog>

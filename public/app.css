@@ -203,6 +203,39 @@ body.ocr-mode::before { content: ""; position: fixed; inset: 0; background: #000
 .notes-tools button { padding: 2px 8px; font-size: 12px; }
 
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 460px; }
+.cmp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cmp-bar button:disabled { opacity: 0.5; cursor: default; }
+.cmp-track { position: relative; --cmp: #46c2b4; }
+.cmp-track.c1 { --cmp: #e58fb8; }
+.cmp-track.c2 { --cmp: #9ccc65; }
+.cmp-track.c3 { --cmp: #ffb074; }
+.cmp-head { height: 36px; }
+.lane.cmp-head { background: color-mix(in srgb, var(--cmp) 14%, var(--panel)); border-top: 2px solid var(--cmp); }
+.lane-label.cmp-head { color: var(--cmp); font-weight: 700; border-top: 2px solid var(--cmp); padding: 0 6px; white-space: nowrap; }
+.cmp-info { position: sticky; left: 0; width: max-content; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 8px; white-space: nowrap; }
+.cmp-info b { color: var(--cmp); }
+.cmp-info button { padding: 1px 8px; font-size: 12px; }
+.cmp-info input { width: 64px; padding: 1px 4px; }
+.cmp-track > .death-mark { top: 38px; z-index: 4; }
+.cmp-end { position: absolute; top: 36px; bottom: 0; border-left: 2px dashed var(--cmp); }
+.cmp-table { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+.cmp-table[hidden] { display: none; }
+.cmp-table summary { cursor: pointer; font-weight: 600; }
+#cmpBody { overflow-x: auto; }
+#cmpBody table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+#cmpBody th, #cmpBody td { padding: 3px 14px 3px 0; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; font-weight: 400; }
+#cmpBody thead th { font-weight: 600; vertical-align: top; }
+#cmpBody img { width: 20px; height: 20px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+#cmpBody .more { color: var(--ok); font-size: 12px; }
+#cmpBody .less { color: #ff9a8a; font-size: 12px; }
+#cmpDlg { width: min(520px, 94vw); }
+#cmpForm { display: flex; flex-direction: column; gap: 10px; }
+#cmpForm label { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 8px; }
+#cmpForm select { width: 100%; min-width: 0; }
+#cmpForm p { margin: 0; }
+.cmp-url { display: flex; gap: 8px; }
+.cmp-url[hidden] { display: none; }
+.cmp-url input { flex: 1; min-width: 0; }
 #fflDlg { width: min(460px, 94vw); }
 #fflInput { width: 100%; }
 .ffl-btns { display: flex; gap: 8px; }
