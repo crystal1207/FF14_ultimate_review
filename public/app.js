@@ -1089,7 +1089,7 @@ function renderPlayhead(forceScroll = false) {
   }
 }
 
-// ---------- 滾輪或左鍵拉時間軸，播放時從那裡開始 ----------
+// ---------- 按住左鍵拉時間軸，播放時從那裡開始 ----------
 // browse：正在看的位置。t 是時間軸上的秒數，anchor 是標線離畫面左邊幾 px，at 是最後一次拉動的時間
 let browse = null;
 let jump = null; // 剛跳過去、播放器還沒回報新位置：{ v, until }
@@ -1164,12 +1164,6 @@ function browseTick(v) {
   // 播放中只是拉去看一眼：停手 5 秒後回到跟著影片走
   if (browse && isPlaying() && performance.now() - browse.at > 5000) clearBrowse();
 }
-$('tlScroll').addEventListener('wheel', (e) => {
-  if (!state.data || e.ctrlKey) return;
-  e.preventDefault();
-  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-  browseBy(d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? $('tlScroll').clientWidth : 1));
-}, { passive: false });
 // 按住左鍵拖動。移動超過 5px 才算拖動，不然就是點一下；觸控用瀏覽器本來的滑動
 let drag = null; // { x, moved }
 $('tlScroll').addEventListener('pointerdown', (e) => {
