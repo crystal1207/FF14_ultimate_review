@@ -161,7 +161,8 @@ body.ocr-mode::before { content: ""; position: fixed; inset: 0; background: #000
 .lane-label.ogcd, .lane.ogcd { height: var(--lane-ogcd); }
 .lane-label.death, .lane.death { height: var(--lane-death); }
 .tl-scroll { flex: 1; overflow-x: auto; overflow-y: hidden; position: relative; }
-.tl-canvas { position: relative; min-height: 100%; }
+.tl-canvas { position: relative; min-height: 100%; cursor: grab; user-select: none; }
+.tl-scroll.dragging, .tl-scroll.dragging * { cursor: grabbing !important; }
 .lane { position: relative; border-bottom: 1px solid var(--line); }
 .lane.ruler { cursor: pointer; background: var(--panel-2); }
 

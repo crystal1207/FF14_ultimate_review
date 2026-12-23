@@ -1089,7 +1089,7 @@ function renderPlayhead(forceScroll = false) {
   }
 }
 
-// ---------- 滾輪拉時間軸，播放時從那裡開始 ----------
+// ---------- 滾輪或左鍵拉時間軸，播放時從那裡開始 ----------
 // browse：正在看的位置。t 是時間軸上的秒數，anchor 是標線離畫面左邊幾 px，at 是最後一次拉動的時間
 let browse = null;
 let jump = null; // 剛跳過去、播放器還沒回報新位置：{ v, until }
@@ -1128,6 +1128,11 @@ function browseTo(x) {
   browse.t = Math.max(0, Math.min($('tlCanvas').offsetWidth, x)) / state.px + state.t0;
   renderBrowse();
 }
+function browseBy(px) {
+  startBrowse();
+  browseTo(browseX() + px);
+  $('tlScroll').scrollLeft = browseX() - browse.anchor;
+}
 // 跳到標線的位置。影片沒有錄到那一段就不跳
 function browseJump() {
   const v = wallToVideo(fightWall(state.fight, browse.t));
@@ -1162,12 +1167,37 @@ function browseTick(v) {
 $('tlScroll').addEventListener('wheel', (e) => {
   if (!state.data || e.ctrlKey) return;
   e.preventDefault();
-  const sc = $('tlScroll');
   const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-  startBrowse();
-  browseTo(browseX() + d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? sc.clientWidth : 1));
-  sc.scrollLeft = browseX() - browse.anchor;
+  browseBy(d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? $('tlScroll').clientWidth : 1));
 }, { passive: false });
+// 按住左鍵拖動。移動超過 5px 才算拖動，不然就是點一下；觸控用瀏覽器本來的滑動
+let drag = null; // { x, moved }
+$('tlScroll').addEventListener('pointerdown', (e) => {
+  drag = null;
+  if (!state.data || e.button !== 0 || e.pointerType !== 'mouse' || e.target === $('tlScroll') || e.target.closest('button, input')) return;
+  drag = { x: e.clientX, moved: false };
+});
+$('tlScroll').addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  if (!(e.buttons & 1)) { drag = null; $('tlScroll').classList.remove('dragging'); return; }
+  const dx = e.clientX - drag.x;
+  if (!drag.moved) {
+    if (Math.abs(dx) < 5) return;
+    drag.moved = true;
+    $('tlScroll').setPointerCapture(e.pointerId); // 拖到軸外面也繼續
+    $('tlScroll').classList.add('dragging');
+  }
+  drag.x = e.clientX;
+  browseBy(-dx);
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  $('tlScroll').addEventListener(type, () => {
+    $('tlScroll').classList.remove('dragging');
+    setTimeout(() => { drag = null; }); // 等放開時的 click 過了再清掉
+  });
+}
+$('tlScroll').addEventListener('click', (e) => { if (drag?.moved) e.stopPropagation(); }, true); // 拖動後放開不算點擊
+$('tlScroll').addEventListener('dragstart', (e) => e.preventDefault()); // 不要變成拖曳圖示圖片
 // 直接拖下面的捲軸也算
 $('tlScroll').addEventListener('pointerdown', (e) => {
   if (state.data && e.target === $('tlScroll')) { startBrowse(); renderBrowse(); }
