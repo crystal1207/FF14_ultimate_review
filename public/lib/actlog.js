@@ -23,7 +23,7 @@ const VULN_NAMES = new Set([
 const DOOM_NAMES = new Set(['死亡宣告', 'Doom', '死の宣告', 'Verhängnis', 'Glas']);
 const TANK_JOBS = new Set(['Paladin', 'Warrior', 'DarkKnight', 'Gunbreaker', 'Gladiator', 'Marauder']);
 const AUTO_IDS = new Set([0x7, 0x8]); // 自動攻擊、自動射擊
-const AUTO_NAMES = new Set(['attack', 'shot', '攻撃', '攻擊', '攻击', '射撃', '射擊', '射击', '']);
+export const AUTO_NAMES = new Set(['attack', 'shot', '攻撃', '攻擊', '攻击', '射撃', '射擊', '射击', '']);
 const PRE_PULL_MS = 20_000; // 開打前保留多久的技能（倒數時的起手）
 const IDLE_END_MS = 30_000; // 這麼久沒有戰鬥就視為結束
 const MIN_PULL_MS = 15_000;
@@ -35,6 +35,109 @@ function parseTs(s) {
 }
 const isPlayer = (id) => id.startsWith('10');
 const isEnemy = (id) => id.startsWith('4');
+
+// ---------- 判斷用的共用函式（讀 log 檔和 FFLogs 都用） ----------
+// p：{ start, end, enemies: Map(id -> { name, max, firstT, lastT }), targets: [{ ts, id }], deaths: [{ ts, target }] }，時間都是毫秒
+
+// 滅團的時間：最後一波「15 秒內隊伍倒了一半」倒到一半的那一刻。
+// 大家倒了之後，常會有人撐幾十秒才全滅，用紀錄結束的時間算會錯過滅團的原因。
+// 結束前 60 秒內沒有這種情況（例如主動重來）就用紀錄結束的時間
+export function wipeTime(p, players) {
+  const need = Math.max(2, Math.ceil(players.length / 2));
+  const list = p.deaths.filter((d) => players.includes(d.target) && d.ts >= p.end - 60_000);
+  let end = null; // 這一波最後一個人倒下的時間
+  for (let i = list.length - 1; i >= 0; i--) {
+    const wave = list.filter((d) => d.ts <= list[i].ts && d.ts > list[i].ts - 15_000);
+    if (new Set(wave.map((d) => d.target)).size >= need) { end = list[i].ts; break; }
+  }
+  if (end == null) return p.end;
+  const dead = new Set();
+  for (const d of list) {
+    if (d.ts <= end - 15_000 || d.ts > end) continue;
+    dead.add(d.target);
+    if (dead.size >= need) return Math.min(p.end, d.ts);
+  }
+  return p.end;
+}
+
+// Boss 無法選取的時段（log 的 34 行）：所有主要敵人（最大 HP 達最高者 30% 以上）都不能選取、也沒有在打小怪的時間。
+// 只看主要敵人：log 裡很多看不見的物件也會切換可不可選取，不能全部算。
+// 這一把主要敵人都沒有 34 行時回傳 null，改用 downtime() 推測。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
+export function untargetable(p, toggles) {
+  const maxHp = Math.max(0, ...[...p.enemies.values()].map((e) => e.max));
+  const major = [...p.enemies].filter(([, e]) => e.max >= maxHp * 0.3);
+  if (!major.some(([id]) => toggles.get(id)?.some((t) => t.ts >= p.start && t.ts <= p.end))) return null;
+  // 每個主要敵人可以選取的區間
+  const live = [];
+  for (const [id, e] of major) {
+    const list = toggles.get(id) || [];
+    const before = list.filter((t) => t.ts < p.start).pop();
+    // 開打前的狀態：有紀錄就照紀錄；沒有的話，第一筆是「變成可選取」代表一開始不能選
+    const inPull = list.filter((t) => t.ts >= p.start && t.ts <= p.end);
+    let on = before ? before.on : !(inPull[0]?.on);
+    let from = p.start;
+    if (!before && on) from = Math.min(e.firstT ?? p.start, inPull[0]?.ts ?? Infinity); // 中途出現、沒有 34 行的敵人從第一次被打開始算
+    for (const t of inPull) {
+      if (t.on === on) continue;
+      if (on) live.push([from, t.ts]);
+      on = t.on;
+      from = t.ts;
+    }
+    // 最後一段算到最後一次被打：上一階段的 Boss 被打倒後不一定會切成不可選取
+    if (on) live.push([from, Math.max(from, e.lastT)]);
+  }
+  // Boss 不能選取時可能有小怪要打：隊伍正在打小怪（每下間隔 3 秒內）的時間也算打得到
+  const majorIds = new Set(major.map(([id]) => id));
+  let run = null;
+  for (const { ts, id } of p.targets) {
+    if (majorIds.has(id)) continue;
+    if (run && ts - run[1] <= 3000) run[1] = ts;
+    else live.push((run = [ts, ts]));
+  }
+  live.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let cur = p.start;
+  for (const [s, e] of live) {
+    if (s - cur > 1000) out.push([(cur - p.start) / 1000, (s - p.start) / 1000]);
+    cur = Math.max(cur, e);
+  }
+  if (p.end - cur > 1000) out.push([(cur - p.start) / 1000, (p.end - p.start) / 1000]);
+  return out;
+}
+
+// 「打不到敵人」的時段：整個隊伍超過 3 秒沒有任何攻擊打中敵人（轉場、Boss 無法選取等）。
+// 補師這時常會補血按 GCD，間隔不規則，不該算成空轉。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
+export function downtime(p) {
+  const out = [];
+  let prev = p.start;
+  for (const { ts } of p.targets) {
+    if (ts - prev > 3000) out.push([(prev - p.start) / 1000, (ts - p.start) / 1000]);
+    prev = ts;
+  }
+  if (p.end - prev > 3000) out.push([(prev - p.start) / 1000, (p.end - p.start) / 1000]);
+  return out;
+}
+
+// 依「隊伍正在打的主要敵人」切出區段，當作階段的參考（ACT 紀錄沒有官方的階段資訊）。
+export function targetSegments(p) {
+  const maxHp = Math.max(0, ...[...p.enemies.values()].map((e) => e.max));
+  const segs = [];
+  for (const { ts, id } of p.targets) {
+    const e = p.enemies.get(id);
+    if (!e || e.max < maxHp * 0.3) continue;
+    const last = segs[segs.length - 1];
+    if (last && last.name === e.name) { last.until = ts; continue; }
+    segs.push({ name: e.name, from: ts, until: ts });
+  }
+  const kept = segs.filter((s, i) => s.until - s.from >= 5000 || i === 0);
+  const merged = [];
+  for (const s of kept) {
+    const last = merged[merged.length - 1];
+    if (last && last.name === s.name) continue;
+    merged.push(s);
+  }
+  return merged.map((s, i) => ({ id: i + 1, name: s.name, t: (i === 0 ? 0 : s.from - p.start) / 1000 }));
+}
 
 export function createParser({ title = 'log' } = {}) {
 
@@ -118,112 +221,12 @@ export function createParser({ title = 'log' } = {}) {
       boss: boss ? { name: boss.name, hp: boss.max ? (boss.cur / boss.max) * 100 : null } : null,
       players: players.map((id) => ({ id, name: actors[id].name, job: actors[id].job })),
       phases: targetSegments(p),
-      down: untargetable(p) || downtime(p),
+      down: untargetable(p, toggles) || downtime(p),
       friendly: p.friendly,
       enemy: p.enemy,
       deaths: p.deaths,
       wipeTime: p.kill ? p.end : wipeTime(p, players),
     };
-  }
-
-  // 滅團的時間：最後一波「15 秒內隊伍倒了一半」倒到一半的那一刻。
-  // 大家倒了之後，常會有人撐幾十秒才全滅，用紀錄結束的時間算會錯過滅團的原因。
-  // 結束前 60 秒內沒有這種情況（例如主動重來）就用紀錄結束的時間
-  function wipeTime(p, players) {
-    const need = Math.max(2, Math.ceil(players.length / 2));
-    const list = p.deaths.filter((d) => players.includes(d.target) && d.ts >= p.end - 60_000);
-    let end = null; // 這一波最後一個人倒下的時間
-    for (let i = list.length - 1; i >= 0; i--) {
-      const wave = list.filter((d) => d.ts <= list[i].ts && d.ts > list[i].ts - 15_000);
-      if (new Set(wave.map((d) => d.target)).size >= need) { end = list[i].ts; break; }
-    }
-    if (end == null) return p.end;
-    const dead = new Set();
-    for (const d of list) {
-      if (d.ts <= end - 15_000 || d.ts > end) continue;
-      dead.add(d.target);
-      if (dead.size >= need) return Math.min(p.end, d.ts);
-    }
-    return p.end;
-  }
-
-  // Boss 無法選取的時段（log 的 34 行）：所有主要敵人（最大 HP 達最高者 30% 以上）都不能選取、也沒有在打小怪的時間。
-  // 只看主要敵人：log 裡很多看不見的物件也會切換可不可選取，不能全部算。
-  // 這一把主要敵人都沒有 34 行時回傳 null，改用 downtime() 推測。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
-  function untargetable(p) {
-    const maxHp = Math.max(0, ...[...p.enemies.values()].map((e) => e.max));
-    const major = [...p.enemies].filter(([, e]) => e.max >= maxHp * 0.3);
-    if (!major.some(([id]) => toggles.get(id)?.some((t) => t.ts >= p.start && t.ts <= p.end))) return null;
-    // 每個主要敵人可以選取的區間
-    const live = [];
-    for (const [id, e] of major) {
-      const list = toggles.get(id) || [];
-      const before = list.filter((t) => t.ts < p.start).pop();
-      // 開打前的狀態：有紀錄就照紀錄；沒有的話，第一筆是「變成可選取」代表一開始不能選
-      const inPull = list.filter((t) => t.ts >= p.start && t.ts <= p.end);
-      let on = before ? before.on : !(inPull[0]?.on);
-      let from = p.start;
-      if (!before && on) from = Math.min(e.firstT ?? p.start, inPull[0]?.ts ?? Infinity); // 中途出現、沒有 34 行的敵人從第一次被打開始算
-      for (const t of inPull) {
-        if (t.on === on) continue;
-        if (on) live.push([from, t.ts]);
-        on = t.on;
-        from = t.ts;
-      }
-      // 最後一段算到最後一次被打：上一階段的 Boss 被打倒後不一定會切成不可選取
-      if (on) live.push([from, Math.max(from, e.lastT)]);
-    }
-    // Boss 不能選取時可能有小怪要打：隊伍正在打小怪（每下間隔 3 秒內）的時間也算打得到
-    const majorIds = new Set(major.map(([id]) => id));
-    let run = null;
-    for (const { ts, id } of p.targets) {
-      if (majorIds.has(id)) continue;
-      if (run && ts - run[1] <= 3000) run[1] = ts;
-      else live.push((run = [ts, ts]));
-    }
-    live.sort((a, b) => a[0] - b[0]);
-    const out = [];
-    let cur = p.start;
-    for (const [s, e] of live) {
-      if (s - cur > 1000) out.push([(cur - p.start) / 1000, (s - p.start) / 1000]);
-      cur = Math.max(cur, e);
-    }
-    if (p.end - cur > 1000) out.push([(cur - p.start) / 1000, (p.end - p.start) / 1000]);
-    return out;
-  }
-
-  // 「打不到敵人」的時段：整個隊伍超過 3 秒沒有任何攻擊打中敵人（轉場、Boss 無法選取等）。
-  // 補師這時常會補血按 GCD，間隔不規則，不該算成空轉。回傳 [[開始秒, 結束秒], …]（開打後幾秒）
-  function downtime(p) {
-    const out = [];
-    let prev = p.start;
-    for (const { ts } of p.targets) {
-      if (ts - prev > 3000) out.push([(prev - p.start) / 1000, (ts - p.start) / 1000]);
-      prev = ts;
-    }
-    if (p.end - prev > 3000) out.push([(prev - p.start) / 1000, (p.end - p.start) / 1000]);
-    return out;
-  }
-
-  // 依「隊伍正在打的主要敵人」切出區段，當作階段的參考（ACT 紀錄沒有官方的階段資訊）。
-  function targetSegments(p) {
-    const maxHp = Math.max(0, ...[...p.enemies.values()].map((e) => e.max));
-    const segs = [];
-    for (const { ts, id } of p.targets) {
-      const e = p.enemies.get(id);
-      if (!e || e.max < maxHp * 0.3) continue;
-      const last = segs[segs.length - 1];
-      if (last && last.name === e.name) { last.until = ts; continue; }
-      segs.push({ name: e.name, from: ts, until: ts });
-    }
-    const kept = segs.filter((s, i) => s.until - s.from >= 5000 || i === 0);
-    const merged = [];
-    for (const s of kept) {
-      const last = merged[merged.length - 1];
-      if (last && last.name === s.name) continue;
-      merged.push(s);
-    }
-    return merged.map((s, i) => ({ id: i + 1, name: s.name, t: (i === 0 ? 0 : s.from - p.start) / 1000 }));
   }
 
   function readPos(line) {

@@ -203,6 +203,11 @@ body.ocr-mode::before { content: ""; position: fixed; inset: 0; background: #000
 .notes-tools button { padding: 2px 8px; font-size: 12px; }
 
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 460px; }
+#fflDlg { width: min(460px, 94vw); }
+#fflInput { width: 100%; }
+.ffl-btns { display: flex; gap: 8px; }
+.ffl-btns .ghost { margin-left: auto; }
+.ffl-err { color: #ff9a8a; }
 dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
 dialog td { padding: 3px 12px 3px 0; }
 dialog td:first-child { color: var(--accent); white-space: nowrap; }

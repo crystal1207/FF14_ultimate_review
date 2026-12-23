@@ -65,7 +65,8 @@ export function learn(stats) {
       if (v === 0 || s.n < 8) continue;
       const rate = s.ok / s.n;
       if (rate >= 0.5) { t.hit.add(v); t.miss.delete(v); }
-      else if (rate <= 0.25) { t.miss.add(v); t.hit.delete(v); }
+      // 沒有方向性的大型 Boss 站哪裡都算打到，所以預設表已經確認「打到」的數值，不因為站位不對就推翻
+      else if (rate <= 0.25 && !p.hit.has(v)) { t.miss.add(v); t.hit.delete(v); }
     }
     table[id] = t;
   }

@@ -2,12 +2,14 @@
 import { lookupActions, lookupItems, itemFromAbility, isMountAbility } from './lib/xivapi.js?v=dev';
 import { saveHandle, loadHandle, ensurePermission, listLogs } from './lib/handles.js?v=dev';
 import { analyzeGcd } from './lib/gcd.js?v=dev';
+import * as ffl from './lib/fflogs.js?v=dev';
 
 const $ = (id) => document.getElementById(id);
 const FRAME = 1 / 30;
 
 const state = {
-  logs: [], // { name, size, mtime, handle?（資料夾裡的檔案）, file?（直接選的檔案） }
+  logs: [], // { name, size, mtime, handle?（資料夾裡的檔案）, file?（直接選的檔案） }；FFLogs 報告是 { name, ffl: 報告代碼, fight }
+  online: null, // 目前開的是 FFLogs 報告時，用它拿事件；log 檔則是 null
   dir: null, // 選過的 log 資料夾
   report: null,
   videoId: null,
@@ -229,7 +231,7 @@ function needCal() {
 // Chrome／Edge 可以選「資料夾」，之後每次打開都會列出裡面的 Network_*.log；其他瀏覽器一次選一個檔案
 const canPickDir = 'showDirectoryPicker' in window;
 async function refreshLogList({ ask = false } = {}) {
-  const files = state.logs.filter((l) => l.file || l.own); // 直接選的、拖進來的檔案保留
+  const files = state.logs.filter((l) => l.file || l.own || l.ffl); // 直接選的、拖進來的檔案和 FFLogs 報告保留
   let fromDir = [];
   if (state.dir && (await ensurePermission(state.dir, ask))) {
     try { fromDir = await listLogs(state.dir); } catch { fromDir = []; }
@@ -241,6 +243,7 @@ function renderLogList() {
   const sel = $('logSel');
   const last = lsGet('logName', '');
   const opts = state.logs.map((l, i) => {
+    if (l.ffl) return `<option value="${i}">${esc(l.name)}</option>`;
     const d = new Date(l.mtime);
     const when = `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     return `<option value="${i}">${esc(l.name)}（${when} · ${fmtSize(l.size)}）</option>`;
@@ -324,6 +327,12 @@ function rpc(msg) {
 async function loadAll() {
   const entry = state.logs[Number($('logSel').value)];
   const videoId = parseVideoId($('videoInput').value);
+  if (ffl.parseReportUrl($('videoInput').value)) { // 把 FFLogs 網址貼到影片欄位了
+    const url = $('videoInput').value;
+    $('videoInput').value = '';
+    openFflogs(url);
+    return;
+  }
   if (!entry || $('logSel').value === '') { banner('請先選擇當天的 log（ACT／IINACT 的 Network_*.log）。'); return; }
   banner(null);
   lsSet('video', $('videoInput').value.trim());
@@ -344,12 +353,19 @@ async function loadAll() {
       list.innerHTML = `<p class="muted pad">解析 log 中… ${Math.round(ratio * 100)}%<br><span class="small">log 只在你的瀏覽器裡解析，不會上傳。</span></p>`;
     };
     // 有 handle 時交給背景執行緒一段一段重新取得最新內容，ACT 正在寫入也讀得到
-    state.report = await rpc(entry.handle ? { type: 'parse', handle: entry.handle } : { type: 'parse', file });
-    console.log(`[log] ${state.report.lines} 行、${state.report.fights.length} 把，${((performance.now() - t0) / 1000).toFixed(1)} 秒`);
+    if (entry.ffl) {
+      list.innerHTML = '<p class="muted pad">從 FFLogs 讀取中…</p>';
+      state.report = state.online = await ffl.openReport(entry.ffl);
+    } else {
+      state.report = await rpc(entry.handle ? { type: 'parse', handle: entry.handle } : { type: 'parse', file });
+      state.online = null;
+    }
+    console.log(`[log] ${state.report.lines ?? 'FFLogs'} 行、${state.report.fights.length} 把，${((performance.now() - t0) / 1000).toFixed(1)} 秒`);
   } catch (e) {
     list.innerHTML = '';
+    if (e.code === 'login') { startFflLogin(entry); return; }
     if (e.code === 'notReadable' && !entry.handle) banner(e.message + FILE_ALT_HINT);
-    else banner('解析失敗：' + e.message);
+    else banner((entry.ffl ? '讀取 FFLogs 失敗：' : '解析失敗：') + e.message);
     return;
   } finally {
     onParseProgress = null;
@@ -373,8 +389,13 @@ async function loadAll() {
     banner('沒有影片網址：可以先看時間軸，但不能跳到影片。', 'info');
   }
   state.day = null;
+  // FFLogs 網址指定的那一把：先選起來，日期和副本篩選就會跟著它
+  const fights = state.report.fights;
+  const want = entry.fight === 'last' ? fights[fights.length - 1] : entry.fight ? fights.find((f) => f.id === entry.fight) : null;
+  if (want) { state.fight = want; state.zone = want.name; }
   updateCalStatus();
   refreshFilters();
+  if (want && state.fight === want) selectFight(want.id, { seek: Boolean(state.cal) });
   if (videoId && !state.cal) {
     banner('這部影片還沒校正：先在左上選日期、在左邊點一把這部影片裡打的場次，再打開「時間校正」按「讀取畫面時鐘自動校正」。', 'info');
     $('calPanel').open = true;
@@ -540,7 +561,10 @@ function fillJobs() {
     if (p?.job) count[p.job] = (count[p.job] || 0) + 1;
   }
   const meJob = Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0];
-  state.job = (state.videoId && lsGet('job:' + state.videoId, '')) || meJob || lsGet('job', '') || 'Paladin';
+  const saved = (state.videoId && lsGet('job:' + state.videoId, '')) || meJob || lsGet('job', '');
+  // FFLogs 報告不知道記錄者是誰：上次選的職業都沒出現時，先用第一位玩家的職業，至少看得到技能
+  const jobs = state.online ? new Set(zoneFights().flatMap((f) => f.players.map((p) => p.job))) : null;
+  state.job = (jobs?.size && !jobs.has(saved) ? [...jobs][0] : saved) || 'Paladin';
   renderJobOptions(state.fight && zoneFights().includes(state.fight) ? state.fight : null);
   fillGcdInput();
 }
@@ -680,7 +704,7 @@ async function loadFightData() {
 
 // 從背景解析程式拿這一把的事件，再用 XIVAPI 補上技能分類與圖示
 async function fightData(fightId, playerId) {
-  const raw = await rpc({ type: 'fight', fightId, playerId });
+  const raw = state.online ? await state.online.fight(fightId, playerId) : await rpc({ type: 'fight', fightId, playerId });
   // 道具（爆發藥等）和技能分開查；坐騎召喚直接略過
   const mine = raw.mine.filter((c) => !isMountAbility(c.id));
   const itemOf = new Map(mine.map((c) => [c, itemFromAbility(c.id)]).filter(([, it]) => it));
@@ -738,6 +762,7 @@ const AWARDS = [
   { key: 'doom', icon: '💀', title: '死神的約定', desc: '死亡宣告時間到', list: true },
   { key: 'wipe', icon: '🌊', title: '一招團滅', desc: '同一招在幾秒內帶走 6 人以上', list: true, team: true },
 ];
+const LOG_ONLY_AWARDS = new Set(['wall', 'buster', 'oneshot', 'vuln', 'doom']); // FFLogs 模式沒有去拿這些獎項需要的資料
 function killText(d) {
   if (d.dot) return '被持續傷害（DoT）殺死';
   if (!d.ability) return '死因不明';
@@ -749,7 +774,8 @@ async function renderFun() {
   const fights = state.report ? zoneFights() : [];
   if (!fights.length) { $('funScope').textContent = ''; body.innerHTML = '<p class="muted">左邊的列表沒有場次。</p>'; return; }
   const token = ++funToken;
-  const byFight = await rpc({ type: 'deaths', fightIds: fights.map((f) => f.id) });
+  const ids = fights.map((f) => f.id);
+  const byFight = state.online ? state.online.deaths(ids) : await rpc({ type: 'deaths', fightIds: ids });
   if (token !== funToken) return;
 
   const people = new Map(); // 名字 -> { name, job, me, count: {most, first, ...} }
@@ -802,6 +828,7 @@ async function renderFun() {
   const occBtn = (o, withWho = true) =>
     `<button type="button" data-fight="${o.fightId}" data-t="${o.t}">#${o.no} ${fmtDur(o.t)} ${withWho && o.who ? esc(o.who) + ' ' : ''}<span class="cause">（${esc(o.text)}）</span></button>`;
   const cards = AWARDS.map((a) => {
+    if (state.online && LOG_ONLY_AWARDS.has(a.key)) return `<div class="award none"><h4>${a.icon} ${a.title}</h4><div class="desc">${a.desc}</div>FFLogs 報告無法判斷，請改用 log 檔</div>`;
     if (a.team) {
       const list = items.wipe;
       if (!list.length) return `<div class="award none"><h4>${a.icon} ${a.title}</h4><div class="desc">${a.desc}</div>從缺</div>`;
@@ -1163,6 +1190,42 @@ $('noteImport').addEventListener('change', async () => {
 
 // ---------- 事件繫結 ----------
 $('loadForm').addEventListener('submit', (e) => { e.preventDefault(); loadAll(); });
+// ---------- FFLogs 報告 ----------
+async function startFflLogin(entry) {
+  lsSet('video', $('videoInput').value.trim()); // 登入會離開這一頁，回來後要還原
+  banner('前往 FFLogs 登入中…', 'info');
+  await ffl.login(`https://www.fflogs.com/reports/${entry.ffl}` + (entry.fight ? `?fight=${entry.fight}` : ''));
+}
+const fflEntry = (r) => ({ name: `FFLogs 報告 ${r.code}`, ffl: r.code, fight: r.fight });
+function openFflogs(url) {
+  const r = ffl.parseReportUrl(url);
+  if (!r) return false;
+  const entry = fflEntry(r);
+  lsSet('fflUrl', url.trim());
+  if (!ffl.loggedIn()) { startFflLogin(entry); return true; }
+  state.logs = [entry, ...state.logs.filter((l) => !l.ffl)];
+  renderLogList();
+  $('logSel').value = '0';
+  loadAll();
+  return true;
+}
+$('fflBtn').addEventListener('click', () => {
+  $('fflInput').value = lsGet('fflUrl', '');
+  $('fflErr').hidden = true;
+  $('fflOpen').textContent = ffl.loggedIn() ? '讀取' : '登入 FFLogs 並讀取';
+  $('fflLogout').hidden = !ffl.loggedIn();
+  $('fflDlg').showModal();
+  $('fflInput').select();
+});
+$('fflForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (openFflogs($('fflInput').value)) { $('fflDlg').close(); return; }
+  $('fflErr').textContent = '這不是 FFLogs 報告網址，應該像 https://www.fflogs.com/reports/7cXjhkaYGm3QRHTd?fight=11';
+  $('fflErr').hidden = false;
+});
+$('fflClose').addEventListener('click', () => $('fflDlg').close());
+$('fflLogout').addEventListener('click', () => { ffl.logout(); $('fflDlg').close(); banner('已登出 FFLogs。', 'info'); });
+
 $('refreshBtn').addEventListener('click', async () => {
   // 用「選擇檔案…」開的 log 更新後讀不到，直接請使用者重選，選完自動載入
   const cur = state.logs[Number($('logSel').value)];
@@ -1627,9 +1690,15 @@ $('ocrCancelBtn').addEventListener('click', () => { ocrCancel = true; setOcrStat
 
 // ---------- 啟動 ----------
 (async () => {
+  let resume = null;
+  try { resume = await ffl.finishLogin(); } catch (e) { banner(e.message); }
   $('videoInput').value = lsGet('video', '');
   if (canPickDir) state.dir = await loadHandle('logDir');
+  // 上次開的是 FFLogs 報告：放回清單，按「載入」就能再開
+  const lastFfl = ffl.parseReportUrl(lsGet('fflUrl', ''));
+  if (lastFfl) state.logs = [fflEntry(lastFfl)];
   await refreshLogList();
+  if (resume && openFflogs(resume)) return;
   if (!state.logs.length) {
     banner(
       canPickDir

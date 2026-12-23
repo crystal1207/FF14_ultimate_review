@@ -13,6 +13,7 @@
       <select id="logSel" title="ACT／IINACT 的戰鬥紀錄（Network_*.log）"></select>
       <button type="button" id="pickDirBtn" title="選擇 ACT／IINACT 的 log 資料夾，之後會自動列出每天的 log（Chrome／Edge）" hidden>選擇資料夾…</button>
       <button type="button" id="pickFileBtn" title="選擇一個 Network_*.log（會先把 ACT 的 log 預設路徑複製到剪貼簿，在選檔視窗的路徑列貼上就能跳過去）">選擇檔案…</button>
+      <button type="button" id="fflBtn" title="貼上 FFLogs 報告網址，不用選 log 檔也能看時間軸（要登入 FFLogs）">FFLogs…</button>
       <input type="file" id="fileInput" accept=".log" hidden>
       <input id="videoInput" placeholder="YouTube 影片網址" autocomplete="off">
       <button type="submit" class="primary">載入</button>
@@ -188,9 +189,10 @@
       <footer class="about">
         <section>
           <h2>關於 FF14副本復盤記錄</h2>
-          <p>把記錄的戰鬥紀錄（log）和你的 YouTube 第一視角影片對齊。點左邊的場次、時間軸上的 Boss 招式、技能或死亡，影片就會跳到那一刻；還會標出 GCD 空轉，方便打完副本後檢討。所有職業都適用，不需要 FFLogs 帳號。</p>
+          <p>把記錄的戰鬥紀錄（log）和你的 YouTube 第一視角影片對齊。點左邊的場次、時間軸上的 Boss 招式、技能或死亡，影片就會跳到那一刻；還會標出 GCD 空轉，方便打完副本後檢討。所有職業都適用；用 log 檔不需要 FFLogs 帳號。</p>
           <ol>
             <li><b>選 log</b>：按「選擇資料夾…」選 ACT／IINACT 的 log 資料夾，或「選擇檔案…」選當天的 Network_*.log。<br><span class="small">注意：ACT 預設把 log 存在 C:\Users\你的名字\AppData 裡，Chrome／Edge 不允許網頁讀取那裡（會說資料夾「含有系統檔案」）。請到 ACT 的 Plugins → FFXIV Settings 把 log 存放位置改到別的資料夾（例如 D:\ACTLogs），再選新位置；或改用「選擇檔案…」（按下時會自動複製 ACT 的 log 預設路徑，在選檔視窗上方的路徑列按 Ctrl+V、Enter 就能跳過去；但 ACT 開著時會讀取失敗，要先關掉 ACT 或選複本）。也可以把 log 檔或資料夾從檔案總管直接拖進網頁，瀏覽器允許的話 ACT 開著也能讀。</span></li>
+            <li><b>或用 FFLogs 報告</b>：按「FFLogs…」貼上報告網址，不用選 log 檔（第一次要登入 FFLogs 並授權）</li>
             <li><b>貼影片網址</b>：貼上 YouTube 影片網址後按「載入」</li>
             <li><b>時間校正</b>：點一把影片裡打的場次，打開「時間校正」按「讀取畫面時鐘自動校正」（錄影畫面要有電腦時鐘），之後可以用「時間軸偏移」微調</li>
             <li><b>只看 log 也可以</b>：不貼影片網址，一樣能看每一把的時間軸、GCD 空轉、身位和死因（只是不能跳到影片）。一邊打本一邊看時，用「選擇資料夾…」開 log，每打完一把按右上角的「重新整理」，剛打完的那一把就會出現在左邊列表</li>
@@ -202,6 +204,7 @@
           <ul>
             <li>本工具為玩家自製的非官方工具，與 SQUARE ENIX 無關。FINAL FANTASY XIV 及遊戲內的名稱、圖示等素材，著作權屬於 SQUARE ENIX CO., LTD.</li>
             <li>本工具只讀取使用者自己選擇的 log 檔，不會連線或修改遊戲。</li>
+            <li>使用 FFLogs 報告時，網頁會直接向 FFLogs 讀取你貼上的那份報告，登入資料只存在你的瀏覽器。本工具與 FFLogs 無關。</li>
             <li>log 只在你的瀏覽器裡解析，不會上傳到任何伺服器；筆記與校正值也只存在你的瀏覽器。</li>
             <li>分析結果（場次判定、目標區段、GCD 空轉等）是依 log 推算，可能有誤差，僅供參考。</li>
           </ul>
@@ -212,6 +215,7 @@
             <dt>2026/12/23</dt>
             <dd>
               <ul>
+                <li>可以貼 FFLogs 報告網址看時間軸，不用選 log 檔（要登入 FFLogs）</li>
                 <li>點左邊的場次可以直接跳到滅團前 30 秒（也可以改成跳到開打前）</li>
                 <li>換成別天的 log 時，影片日期會自動重新配對；「日期」選單可以選 log 裡的任何一天</li>
               </ul>
@@ -238,6 +242,21 @@
     <p class="small">請把這個視窗截圖傳給開發者，方便找出原因。<b style="color:#0f0">綠框</b>＝程式認為的播放器範圍，<b style="color:#f0f">粉紅框</b>＝程式讀取的時鐘位置。</p>
     <div id="ocrDebugBody"></div>
     <form method="dialog"><button class="primary">關閉</button></form>
+  </dialog>
+
+  <dialog id="fflDlg">
+    <h3>從 FFLogs 讀取</h3>
+    <form id="fflForm">
+      <input id="fflInput" placeholder="https://www.fflogs.com/reports/…?fight=11" autocomplete="off">
+      <p id="fflErr" class="ffl-err small" hidden></p>
+      <p class="muted small">貼上報告網址。網址裡有 <code>fight=</code> 時會直接打開那一把。</p>
+      <p class="muted small">第一次使用會前往 FFLogs 登入並授權，登入資料只存在你的瀏覽器裡。私人報告只有本來就能看的帳號讀得到。</p>
+      <div class="ffl-btns">
+        <button type="submit" id="fflOpen" class="primary">讀取</button>
+        <button type="button" id="fflClose">取消</button>
+        <button type="button" id="fflLogout" class="ghost" hidden>登出 FFLogs</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="helpDlg">
