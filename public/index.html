@@ -149,8 +149,8 @@
       </div>
 
       <div class="cmp-bar">
-        <button type="button" id="cmpAdd" title="把別人（或別把）的技能軸排在下面一起看，最多 4 條">＋ 並排對比</button>
-        <button type="button" id="cmpClear" class="ghost" hidden>清除對比</button>
+        <button type="button" id="cmpAdd" class="cmp-add" title="把別人（或別把）的技能軸排在下面一起看，最多 4 條">＋ LOG比對</button>
+        <button type="button" id="cmpClear" class="ghost" hidden>清除比對</button>
         <span class="muted small">貼上別人的 FFLogs 報告網址，把技能軸排在一起比較</span>
       </div>
 
@@ -171,7 +171,7 @@
       </div>
 
       <details id="cmpTable" class="cmp-table" open hidden>
-        <summary>對比數據</summary>
+        <summary>比對數據</summary>
         <div id="cmpBody"></div>
       </details>
 
@@ -227,7 +227,7 @@
             <dt>2026/12/23</dt>
             <dd>
               <ul>
-                <li>新增並排對比：可以把不同人、不同場次的技能軸排在一起，並列出技能次數差異</li>
+                <li>新增 LOG比對：可以把不同人、不同場次的技能軸排在一起，並列出技能次數差異</li>
                 <li>可以貼 FFLogs 報告網址看時間軸，不用選 log 檔（要登入 FFLogs）</li>
                 <li>點左邊的場次可以直接跳到滅團前 30 秒（也可以改成跳到開打前）</li>
                 <li>換成別天的 log 時，影片日期會自動重新配對；「日期」選單可以選 log 裡的任何一天</li>
@@ -273,7 +273,7 @@
   </dialog>
 
   <dialog id="cmpDlg">
-    <h3>加入對比軸</h3>
+    <h3>加入比對軸</h3>
     <form id="cmpForm">
       <label>來源
         <select id="cmpFrom">
@@ -289,7 +289,7 @@
       <label>場次 <select id="cmpFight"></select></label>
       <label>玩家 <select id="cmpPlayer"></select></label>
       <div class="ffl-btns">
-        <button type="submit" id="cmpOk" class="primary">加入對比</button>
+        <button type="submit" id="cmpOk" class="primary">加入比對</button>
         <button type="button" id="cmpClose">取消</button>
       </div>
     </form>

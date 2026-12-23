@@ -25,7 +25,7 @@ const state = {
   playerId: null,
   notes: {},
   events: [],
-  compare: [], // 並排對比的軸：{ label, job, name, data, ga, shift }
+  compare: [], // LOG比對的軸：{ label, job, name, data, ga, shift }
   px: Number(lsGet('zoom', 18)),
   lead: Number(lsGet('lead', 3)),
   pullJump: lsGet('pullJump', 'wipe'), // 點左邊場次時跳到哪裡：wipe（滅團前 30 秒）／start（開打前）
@@ -935,7 +935,7 @@ function assignRows(items, startOf, endOf, maxRows) {
   });
 }
 
-// 畫時間軸的各列。X：把「這一把的第幾秒」換成畫面位置；shift：對比軸往後移了幾秒，
+// 畫時間軸的各列。X：把「這一把的第幾秒」換成畫面位置；shift：比對軸往後移了幾秒，
 // data-t 一律用主時間軸的秒數，點了影片才會跳對地方
 function bossLane(boss, X, shift = 0) {
   const px = state.px;
@@ -1207,8 +1207,8 @@ $('noteImport').addEventListener('change', async () => {
 
 // ---------- 事件繫結 ----------
 $('loadForm').addEventListener('submit', (e) => { e.preventDefault(); loadAll(); });
-// ---------- 並排對比 ----------
-// 對比軸接在主時間軸下面，共用時間刻度、縮放、捲動和播放位置。資料加入時就存一份，換場次或換 log 都還在
+// ---------- LOG比對 ----------
+// 比對軸接在主時間軸下面，共用時間刻度、縮放、捲動和播放位置。資料加入時就存一份，換場次或換 log 都還在
 const CMP_MAX = 4;
 const cmpReports = new Map(); // FFLogs 報告代碼 -> 開過的報告
 function trackLanes(k, i, X) {
@@ -1229,7 +1229,7 @@ function trackLanes(k, i, X) {
   </div>`;
 }
 function renderCompareLabels() {
-  $('cmpLabels').innerHTML = state.compare.map((k, i) => `<div class="cmp-track c${i % CMP_MAX}"><div class="lane-label cmp-head">對比 ${i + 1}</div><div class="lane-label boss">Boss</div><div class="lane-label gcd">GCD</div><div class="lane-label gap">間隔</div><div class="lane-label ogcd">oGCD</div></div>`).join('');
+  $('cmpLabels').innerHTML = state.compare.map((k, i) => `<div class="cmp-track c${i % CMP_MAX}"><div class="lane-label cmp-head">比對 ${i + 1}</div><div class="lane-label boss">Boss</div><div class="lane-label gcd">GCD</div><div class="lane-label gap">間隔</div><div class="lane-label ogcd">oGCD</div></div>`).join('');
   $('cmpAdd').disabled = state.compare.length >= CMP_MAX;
   $('cmpClear').hidden = !state.compare.length;
 }
@@ -1241,7 +1241,7 @@ function renderCompareTable() {
   box.hidden = false;
   const me = state.fight.players.find((p) => p.id === state.playerId);
   const cols = [{ title: '主時間軸', name: me ? `${jobName(me.job)} ${me.name}` : '（沒有玩家）', job: me?.job, data: d, ga: state.gcdStats },
-    ...state.compare.map((k, i) => ({ title: `對比 ${i + 1}`, name: `${jobName(k.job)} ${k.name}`, job: k.job, data: k.data, ga: k.ga }))];
+    ...state.compare.map((k, i) => ({ title: `比對 ${i + 1}`, name: `${jobName(k.job)} ${k.name}`, job: k.job, data: k.data, ga: k.ga }))];
   const pos = (c) => { const p = c.data.casts.filter((x) => x.positional); return p.length ? `${p.filter((x) => x.positional.ok).length}/${p.length}` : '—'; };
   const stat = [
     ['戰鬥長度', (c) => fmtDur(c.data.duration)],
@@ -1253,7 +1253,7 @@ function renderCompareTable() {
   const same = cols.map((c) => Boolean(me) && c.job === me.job);
   const n = same.filter(Boolean).length;
   let skills = '';
-  let note = '沒有同職業的對比軸，所以只列整體數據。加入同職業的軸就會列出每個技能的次數。';
+  let note = '沒有同職業的比對軸，所以只列整體數據。加入同職業的軸就會列出每個技能的次數。';
   if (n > 1) {
     const cut = Math.min(...cols.filter((c, i) => same[i]).map((c) => c.data.duration));
     const rows = new Map();
@@ -1287,7 +1287,7 @@ function redrawCompare() {
   renderTimeline();
   sc.scrollLeft = (at - state.t0) * state.px;
 }
-// 畫面中間附近的 Boss 招式（同名的第幾次）→ 對比軸的同一招移到同一個位置
+// 畫面中間附近的 Boss 招式（同名的第幾次）→ 比對軸的同一招移到同一個位置
 function alignTrack(k) {
   const sc = $('tlScroll');
   const mid = (sc.scrollLeft + sc.clientWidth / 2) / state.px + state.t0;
@@ -1320,7 +1320,7 @@ $('tlCanvas').addEventListener('change', (e) => {
 });
 $('cmpClear').addEventListener('click', () => { state.compare = []; redrawCompare(); });
 
-// 加入對比軸的視窗：選來源 → 場次 → 玩家
+// 加入比對軸的視窗：選來源 → 場次 → 玩家
 let cmpSrc = null; // { report, fights, online, label(f, i) }
 function cmpError(msg) { $('cmpErr').textContent = msg || ''; $('cmpErr').hidden = !msg; }
 function fillCmpFights(src, want = null) {
@@ -1353,7 +1353,7 @@ function cmpSourceChanged() {
   } else fillCmpFights({ fights: zoneFights(), online: state.online, no: (f, i) => `#${i + 1}` }, state.fightId);
 }
 $('cmpAdd').addEventListener('click', () => {
-  if (!state.report || !state.data) { banner('請先載入 log 或 FFLogs 報告並選一把，再加入對比。', 'info'); return; }
+  if (!state.report || !state.data) { banner('請先載入 log 或 FFLogs 報告並選一把，再加入比對。', 'info'); return; }
   $('cmpFrom').value = 'ffl';
   $('cmpUrl').value = lsGet('cmpUrl', '');
   cmpSourceChanged();
@@ -1382,7 +1382,7 @@ async function loadCmpReport() {
     const report = cmpReports.get(r.code) || (await ffl.openReport(r.code));
     cmpReports.set(r.code, report);
     if (token !== cmpToken || $('cmpFrom').value !== 'ffl') return;
-    if (!report.fights.length) throw new Error('這份報告沒有可以對比的場次。');
+    if (!report.fights.length) throw new Error('這份報告沒有可以比對的場次。');
     fillCmpFights({ fights: report.fights, online: report, url: true, no: (f) => `#${f.id}` }, r.fight);
   } catch (e) {
     if (token === cmpToken) cmpError(e.message);
@@ -1411,7 +1411,7 @@ $('cmpForm').addEventListener('submit', async (e) => {
     cmpError('加入失敗：' + err.message);
   } finally {
     $('cmpOk').disabled = false;
-    $('cmpOk').textContent = '加入對比';
+    $('cmpOk').textContent = '加入比對';
   }
 });
 

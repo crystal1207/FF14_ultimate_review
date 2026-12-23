@@ -204,13 +204,15 @@ body.ocr-mode::before { content: ""; position: fixed; inset: 0; background: #000
 
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; max-width: 460px; }
 .cmp-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cmp-add { background: #17b8a6; border-color: #5ff0df; color: #06211e; font-weight: 700; font-size: 15px; padding: 6px 18px; box-shadow: 0 0 10px rgba(23, 184, 166, 0.45); }
+.cmp-add:hover { background: #2fd4c1; border-color: #fff; }
 .cmp-bar button:disabled { opacity: 0.5; cursor: default; }
-.cmp-track { position: relative; --cmp: #46c2b4; }
-.cmp-track.c1 { --cmp: #e58fb8; }
-.cmp-track.c2 { --cmp: #9ccc65; }
-.cmp-track.c3 { --cmp: #ffb074; }
+.cmp-track { position: relative; --cmp: #22e0cb; }
+.cmp-track.c1 { --cmp: #ff6fb5; }
+.cmp-track.c2 { --cmp: #a6f04a; }
+.cmp-track.c3 { --cmp: #ff9a3d; }
 .cmp-head { height: 36px; }
-.lane.cmp-head { background: color-mix(in srgb, var(--cmp) 14%, var(--panel)); border-top: 2px solid var(--cmp); }
+.lane.cmp-head { background: color-mix(in srgb, var(--cmp) 28%, var(--panel)); border-top: 2px solid var(--cmp); }
 .lane-label.cmp-head { color: var(--cmp); font-weight: 700; border-top: 2px solid var(--cmp); padding: 0 6px; white-space: nowrap; }
 .cmp-info { position: sticky; left: 0; width: max-content; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 8px; white-space: nowrap; }
 .cmp-info b { color: var(--cmp); }
