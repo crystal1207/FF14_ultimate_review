@@ -184,6 +184,7 @@ window.onYouTubeIframeAPIReady = () => {
 };
 if (window.YT?.Player) ytReady = true; // 這個檔案是 module，可能比 YouTube API 晚執行
 function createPlayer(videoId, { clean = false, start = 0 } = {}) {
+  clearBrowse();
   if (!ytReady) { pendingVideo = videoId; return Promise.resolve(); }
   $('videoEmpty').hidden = true;
   if (player && !clean && !player.__clean) { player.cueVideoById(videoId); return Promise.resolve(); }
@@ -198,7 +199,7 @@ function createPlayer(videoId, { clean = false, start = 0 } = {}) {
       playerVars: vars,
       events: {
         onReady: () => { updateVideoLen(); resolve(); },
-        onStateChange: (e) => { updateVideoLen(); $('playBtn').textContent = e.data === YT.PlayerState.PLAYING ? '❚❚' : '▶︎'; },
+        onStateChange: (e) => { updateVideoLen(); if (!clean) browseOnState(e.data); $('playBtn').textContent = e.data === YT.PlayerState.PLAYING ? '❚❚' : '▶︎'; },
         onError: (e) => banner(`YouTube 播放器錯誤（代碼 ${e.data}）。私人影片無法嵌入，請把影片設成「不公開」。`),
       },
     });
@@ -217,6 +218,7 @@ const playerReady = () => player && typeof player.getCurrentTime === 'function';
 const isPlaying = () => playerReady() && player.getPlayerState?.() === YT.PlayerState.PLAYING;
 function curVideo() { return playerReady() ? player.getCurrentTime() : NaN; }
 function seekVideo(sec) {
+  clearBrowse();
   if (playerReady()) player.seekTo(Math.max(0, sec), true);
 }
 function seekFightT(t) {
@@ -684,6 +686,7 @@ async function selectFight(id, { seek = true } = {}) {
 
 async function loadFightData() {
   const token = ++state.loadingFight;
+  clearBrowse();
   renderJobOptions(state.fight);
   const me = resolveMe(state.fight);
   state.playerId = me?.id ?? null;
@@ -1050,7 +1053,7 @@ function renderTimeline() {
   tracks.forEach((k, i) => parts.push(trackLanes(k, i, X)));
 
   const pre = t0 < 0 ? `<div class="prepull" style="left:0;width:${X(0)}px" title="開打前"></div>` : '';
-  canvas.innerHTML = pre + parts.join('') + lines + '<div class="playhead" id="playhead" hidden></div>';
+  canvas.innerHTML = pre + parts.join('') + lines + '<div class="playhead" id="playhead" hidden></div><div class="browse-line" id="browseLine" hidden><button type="button" title="從這裡播放（按 Esc 取消）"></button></div>';
   state.events = [...boss.map((c) => c.castStart ?? c.t), ...d.casts.map((c) => c.t), ...d.deaths.map((x) => x.t)].sort((a, b) => a - b);
   if (!d.casts.length) {
     const msg = state.playerId ? '這一把沒有你的施放紀錄。' : `這一把隊伍裡沒有${jobName(state.job)}，請在上方「我的職業」選擇影片裡你玩的職業。`;
@@ -1059,6 +1062,7 @@ function renderTimeline() {
   renderCompareLabels();
   renderCompareTable();
   renderPlayhead(true);
+  renderBrowse();
 }
 
 $('tlCanvas').addEventListener('click', (e) => {
@@ -1080,10 +1084,106 @@ function renderPlayhead(forceScroll = false) {
   const x = (Math.max(state.t0, t) - state.t0) * state.px;
   ph.style.left = x + 'px';
   const sc = $('tlScroll');
-  if (state.follow && (isPlaying() || forceScroll)) {
+  if (state.follow && !browse && !jumping(curVideo()) && (isPlaying() || forceScroll)) {
     if (x < sc.scrollLeft + 40 || x > sc.scrollLeft + sc.clientWidth * 0.8) sc.scrollLeft = x - sc.clientWidth * 0.3;
   }
 }
+
+// ---------- 滾輪拉時間軸，播放時從那裡開始 ----------
+// browse：正在看的位置。t 是時間軸上的秒數，anchor 是標線離畫面左邊幾 px，at 是最後一次拉動的時間
+let browse = null;
+let jump = null; // 剛跳過去、播放器還沒回報新位置：{ v, until }
+let wasStopped = true; // 上次播放後停過；緩衝完的「播放中」不算重新播放
+let lastV = NaN;
+let lastVAt = 0;
+const browseX = () => (browse.t - state.t0) * state.px;
+function jumping(v) {
+  if (jump && (Math.abs(v - jump.v) < 2 || performance.now() > jump.until)) jump = null;
+  return Boolean(jump);
+}
+function clearBrowse() {
+  browse = null;
+  renderBrowse();
+}
+function renderBrowse() {
+  const el = $('browseLine');
+  if (!el) return;
+  el.hidden = !browse || !state.cal || !playerReady();
+  if (el.hidden) return;
+  el.style.left = browseX() + 'px';
+  el.firstChild.textContent = `▶︎ ${fmtDur(browse.t)}`;
+}
+function startBrowse() {
+  const sc = $('tlScroll');
+  if (!browse) {
+    // 播放位置看得到就從播放位置開始，看不到就放在畫面左邊三成的地方
+    const ph = $('playhead');
+    const x = ph && !ph.hidden ? parseFloat(ph.style.left) - sc.scrollLeft : -1;
+    const anchor = x >= 0 && x <= sc.clientWidth ? x : sc.clientWidth * 0.3;
+    browse = { t: (sc.scrollLeft + anchor) / state.px + state.t0, anchor, at: 0 };
+  }
+  browse.at = performance.now();
+}
+function browseTo(x) {
+  browse.t = Math.max(0, Math.min($('tlCanvas').offsetWidth, x)) / state.px + state.t0;
+  renderBrowse();
+}
+// 跳到標線的位置。影片沒有錄到那一段就不跳
+function browseJump() {
+  const v = wallToVideo(fightWall(state.fight, browse.t));
+  if (v < 0 || (state.videoLen > 0 && v > state.videoLen)) {
+    clearBrowse();
+    banner('影片沒有錄到時間軸的這個位置，所以沒有跳過去。', 'info');
+    return;
+  }
+  seekVideo(v);
+  jump = { v, until: performance.now() + 4000 };
+}
+function browseOnState(s) {
+  const P = YT.PlayerState;
+  if (s === P.PLAYING) {
+    noteVideoTime(curVideo());
+    if (wasStopped && browse && state.cal && state.data) browseJump();
+    wasStopped = false;
+  } else if (s !== P.BUFFERING) wasStopped = true;
+}
+// 使用者自己在 YouTube 的進度條上跳了位置：以影片為準，取消標線
+function noteVideoTime(v) {
+  const now = performance.now();
+  if (browse && Math.abs(v - lastV) > ((now - lastVAt) / 1000) * 2.5 + 1.5) clearBrowse();
+  lastV = v;
+  lastVAt = now;
+}
+function browseTick(v) {
+  noteVideoTime(v);
+  // 播放中只是拉去看一眼：停手 5 秒後回到跟著影片走
+  if (browse && isPlaying() && performance.now() - browse.at > 5000) clearBrowse();
+}
+$('tlScroll').addEventListener('wheel', (e) => {
+  if (!state.data || e.ctrlKey) return;
+  e.preventDefault();
+  const sc = $('tlScroll');
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  startBrowse();
+  browseTo(browseX() + d * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? sc.clientWidth : 1));
+  sc.scrollLeft = browseX() - browse.anchor;
+}, { passive: false });
+// 直接拖下面的捲軸也算
+$('tlScroll').addEventListener('pointerdown', (e) => {
+  if (state.data && e.target === $('tlScroll')) { startBrowse(); renderBrowse(); }
+});
+$('tlScroll').addEventListener('scroll', () => {
+  if (!browse) return;
+  const sc = $('tlScroll');
+  const want = Math.max(0, Math.min(sc.scrollWidth - sc.clientWidth, browseX() - browse.anchor));
+  if (Math.abs(sc.scrollLeft - want) > 2) { browse.at = performance.now(); browseTo(sc.scrollLeft + browse.anchor); }
+});
+$('tlCanvas').addEventListener('click', (e) => {
+  if (!browse || !e.target.closest('.browse-line')) return;
+  browseJump();
+  player.playVideo();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && browse) clearBrowse(); });
 
 // ---------- 播放中的更新 ----------
 function fightAtWall(ms) {
@@ -1095,6 +1195,7 @@ function tick(now) {
   if (now - lastTick < 80) return;
   lastTick = now;
   const v = curVideo();
+  browseTick(v);
   $('videoTime').textContent = fmtVideo(v);
   if (!state.cal || !state.report || !isFinite(v)) {
     $('wallTime').textContent = '--:--:--';
@@ -1110,7 +1211,7 @@ function tick(now) {
     const idx = zoneFights().indexOf(f) + 1;
     const seg = f.phases ? [...f.phases].reverse().find((p) => p.t <= t) : null;
     $('fightPos').textContent = `第 ${idx} 把${seg ? ' · ' + seg.name : ''} · ${fmtDur(t, true)}`;
-    if (state.autoSwitch && isPlaying() && f.id !== state.fightId) selectFight(f.id, { seek: false });
+    if (state.autoSwitch && isPlaying() && !jumping(v) && f.id !== state.fightId) selectFight(f.id, { seek: false });
   } else {
     $('fightPos').textContent = '把與把之間';
   }
@@ -1585,7 +1686,7 @@ $('zoom').addEventListener('input', () => {
   const centerT = (sc.scrollLeft + sc.clientWidth / 2) / state.px;
   state.px = Number($('zoom').value);
   lsSet('zoom', state.px);
-  if (state.data) { renderTimeline(); sc.scrollLeft = centerT * state.px - sc.clientWidth / 2; }
+  if (state.data) { renderTimeline(); sc.scrollLeft = browse ? browseX() - browse.anchor : centerT * state.px - sc.clientWidth / 2; }
 });
 $('leadSel').value = String(state.lead);
 $('leadSel').addEventListener('change', () => { state.lead = Number($('leadSel').value); lsSet('lead', state.lead); });

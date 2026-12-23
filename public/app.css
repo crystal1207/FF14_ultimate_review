@@ -194,6 +194,9 @@ body.ocr-mode::before { content: ""; position: fixed; inset: 0; background: #000
 .death-line { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed color-mix(in srgb, var(--death) 70%, transparent); pointer-events: none; }
 
 .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); pointer-events: none; z-index: 10; box-shadow: 0 0 6px var(--accent); }
+.browse-line { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed #fff; pointer-events: none; z-index: 11; }
+.browse-line[hidden] { display: none; }
+.browse-line button { position: absolute; top: 0; left: 0; padding: 0 7px; height: 20px; line-height: 18px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #fff; border-color: #fff; color: #15171b; border-radius: 0 4px 4px 0; pointer-events: auto; cursor: pointer; }
 .tl-empty { padding: 20px; color: var(--muted); }
 
 .notes { display: flex; flex-direction: column; gap: 4px; }
