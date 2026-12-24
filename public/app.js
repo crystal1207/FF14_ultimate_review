@@ -1007,6 +1007,7 @@ function renderTimeline() {
   const t0 = Math.floor(Math.min(0, d.preStart, ...tracks.map((k) => k.data.preStart + k.shift)) - 1); // 開打前的起手也要畫出來
   const tEnd = Math.max(d.duration, ...tracks.map((k) => k.data.duration + k.shift));
   state.t0 = t0;
+  state.tEnd = tEnd;
   const X = (t) => (t - t0) * px;
   const W = Math.max(400, Math.ceil(X(tEnd)) + 60);
   const canvas = $('tlCanvas');
@@ -1090,12 +1091,14 @@ function renderPlayhead(forceScroll = false) {
 }
 
 // ---------- 按住左鍵拉時間軸，播放時從那裡開始 ----------
-// browse：正在看的位置。t 是時間軸上的秒數，anchor 是標線離畫面左邊幾 px，at 是最後一次拉動的時間
+// browse：正在看的位置。t 是時間軸上的秒數，at 是最後一次拉動的時間。
+// 標線固定在畫面左邊三成；只有拉到最前面、軸不能再動時，標線才往左走
 let browse = null;
 let jump = null; // 剛跳過去、播放器還沒回報新位置：{ v, until }
 let wasStopped = true; // 上次播放後停過；緩衝完的「播放中」不算重新播放
 let lastV = NaN;
 let lastVAt = 0;
+const browseAnchor = () => $('tlScroll').clientWidth * 0.3;
 const browseX = () => (browse.t - state.t0) * state.px;
 function jumping(v) {
   if (jump && (Math.abs(v - jump.v) < 2 || performance.now() > jump.until)) jump = null;
@@ -1116,22 +1119,19 @@ function renderBrowse() {
 function startBrowse() {
   const sc = $('tlScroll');
   if (!browse) {
-    // 播放位置看得到就從播放位置開始，看不到就放在畫面左邊三成的地方
-    const ph = $('playhead');
-    const x = ph && !ph.hidden ? parseFloat(ph.style.left) - sc.scrollLeft : -1;
-    const anchor = x >= 0 && x <= sc.clientWidth ? x : sc.clientWidth * 0.3;
-    browse = { t: (sc.scrollLeft + anchor) / state.px + state.t0, anchor, at: 0 };
+    browse = { t: 0, at: 0 };
+    browseTo(sc.scrollLeft + browseAnchor());
   }
   browse.at = performance.now();
 }
 function browseTo(x) {
-  browse.t = Math.max(0, Math.min($('tlCanvas').offsetWidth, x)) / state.px + state.t0;
+  browse.t = Math.max(0, Math.min((state.tEnd - state.t0) * state.px, x)) / state.px + state.t0;
   renderBrowse();
 }
 function browseBy(px) {
   startBrowse();
   browseTo(browseX() + px);
-  $('tlScroll').scrollLeft = browseX() - browse.anchor;
+  $('tlScroll').scrollLeft = browseX() - browseAnchor();
 }
 // 跳到標線的位置。影片沒有錄到那一段就不跳
 function browseJump() {
@@ -1199,8 +1199,8 @@ $('tlScroll').addEventListener('pointerdown', (e) => {
 $('tlScroll').addEventListener('scroll', () => {
   if (!browse) return;
   const sc = $('tlScroll');
-  const want = Math.max(0, Math.min(sc.scrollWidth - sc.clientWidth, browseX() - browse.anchor));
-  if (Math.abs(sc.scrollLeft - want) > 2) { browse.at = performance.now(); browseTo(sc.scrollLeft + browse.anchor); }
+  const want = Math.max(0, Math.min(sc.scrollWidth - sc.clientWidth, browseX() - browseAnchor()));
+  if (Math.abs(sc.scrollLeft - want) > 2) { browse.at = performance.now(); browseTo(sc.scrollLeft + browseAnchor()); }
 });
 $('tlCanvas').addEventListener('click', (e) => {
   if (!browse || !e.target.closest('.browse-line')) return;
@@ -1710,7 +1710,7 @@ $('zoom').addEventListener('input', () => {
   const centerT = (sc.scrollLeft + sc.clientWidth / 2) / state.px;
   state.px = Number($('zoom').value);
   lsSet('zoom', state.px);
-  if (state.data) { renderTimeline(); sc.scrollLeft = browse ? browseX() - browse.anchor : centerT * state.px - sc.clientWidth / 2; }
+  if (state.data) { renderTimeline(); sc.scrollLeft = browse ? browseX() - browseAnchor() : centerT * state.px - sc.clientWidth / 2; }
 });
 $('leadSel').value = String(state.lead);
 $('leadSel').addEventListener('change', () => { state.lead = Number($('leadSel').value); lsSet('lead', state.lead); });
