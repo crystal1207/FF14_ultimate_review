@@ -2037,12 +2037,19 @@ function showOcrDebug(cap, box, message) {
   body.appendChild(info);
   $('ocrDebugDlg').showModal();
 }
-// 換回一般播放器，停在原本的位置
+// 換回一般播放器，停在原本的位置。
+// 要先播出畫面再暫停：影片還沒載入就暫停會一直是黑畫面（靜音播放，避免突然出聲）
 async function restorePlayer(at, wasMuted) {
-  await createPlayer(state.videoId, { start: at });
+  await createPlayer(state.videoId, { start: at || 0 });
   try {
+    if (at > 0) {
+      player.mute();
+      await showFrameAt(at);
+      // 瀏覽器不讓它自動播放：改成顯示封面，按播放會從原本的位置開始
+      if (player.getPlayerState() === YT.PlayerState.UNSTARTED) player.cueVideoById({ videoId: state.videoId, startSeconds: at });
+    }
     if (wasMuted) player.mute();
-    if (at > 0) { player.seekTo(at, true); player.pauseVideo(); }
+    else player.unMute();
   } catch { /* 播放器尚未就緒 */ }
 }
 $('ocrCalBtn').addEventListener('click', () => runClockCalibration());
