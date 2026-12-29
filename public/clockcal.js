@@ -75,6 +75,7 @@ window.ClockCal = (() => {
       this.stream = null;
       this.video = null;
       this.cropped = false;
+      this.now = null; // () => 目前的影片秒數，記在診斷畫面上
       this.canvas = document.createElement('canvas');
     }
 
@@ -168,7 +169,7 @@ window.ClockCal = (() => {
       c.width = Math.max(1, Math.round(rect[2] * k));
       c.height = 48;
       c.getContext('2d').drawImage(v, rect[0], rect[1], rect[2], rect[3], 0, 0, c.width, c.height);
-      d.shots.push({ canvas: c, frames: this.frames, ok: Boolean(patch) });
+      d.shots.push({ canvas: c, frames: this.frames, ok: Boolean(patch), t: this.now ? this.now() : NaN });
     }
 
     stop() {
@@ -184,18 +185,25 @@ window.ClockCal = (() => {
   // 跳到 t 並播放一下再取畫面（暫停時的畫面有時還沒解碼完）；畫面不清楚就往後一點重試
   // 不固定等待：等影片真的從新位置開始播放（時間走過 t 一點點）再取畫面，
   // 已經載好的位置大約 0.3 秒就能取到，網路慢需要緩衝時也不會取到跳轉前的舊畫面。
+  // 一直到不了指定位置就直接報錯，不能拿別的位置的畫面來比對
   async function sampleAt(io, t) {
+    let missed = 0;
     for (let k = 0; k < 3; k++) {
       const target = t + k * 0.3;
       io.seek(target);
       io.play();
       const t0 = performance.now();
+      let there = false;
       await sleep(200);
       for (;;) {
         const now = io.time();
-        if (now >= target + 0.1 && now < target + 3) break;
-        if (performance.now() - t0 > 4000) break;
+        if (now >= target + 0.1 && now < target + 3) { there = true; break; }
+        if (performance.now() - t0 > 8000) break;
         await sleep(30);
+      }
+      if (!there) {
+        if (++missed < 2) continue;
+        throw new Error('影片沒有跳到指定的位置，可能是網路太慢、正在播廣告，或影片還在直播、處理中。請先播放影片確認可以拉動進度條，再試一次。');
       }
       await sleep(100); // 分享畫面本身也有一點延遲
       const g = io.grab();

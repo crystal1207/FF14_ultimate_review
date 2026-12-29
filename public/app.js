@@ -1835,20 +1835,29 @@ async function showFrameAt(t) {
   await new Promise((r) => setTimeout(r, 300));
 }
 
-// 挑一個「確定是某一分鐘中間（約 :30）」的影片秒數當參考點
-function pickReference() {
-  const len = state.videoLen || player.getDuration?.() || 0;
-  let base = curVideo();
-  if (!(base > 5) && state.fight && state.cal) base = wallToVideo(fightWall(state.fight, 0));
-  if (!(base > 5)) base = 60;
-  if (state.cal) {
+// 挑一個「確定是某一分鐘中間（約 :30）」的影片秒數當參考點。
+// 參考點前 12 秒到後 72 秒都要在影片裡：跳到影片外的位置時 YouTube 會從頭播放，取到的畫面全是錯的
+function pickReference(at) {
+  const len = player.getDuration?.() || state.videoLen || 0;
+  if (len && len < 200) throw new Error('影片太短，至少要 3 分 20 秒才能用畫面時鐘校正。');
+  let base = at > 5 ? at : null;
+  let trusted = Boolean(state.cal);
+  if (base == null && state.fight && state.cal) {
+    const from = wallToVideo(fightWall(state.fight, 0));
+    const to = from + (state.fight.endTime - state.fight.startTime) / 1000;
+    // 選的這一把不在影片裡：可能選錯場次，也可能原本的校正就是錯的，所以改成重新讀時鐘數字
+    if (to < 0 || (len && from > len)) trusted = false;
+    else if (from > 5) base = from;
+  }
+  if (base == null) base = trusted || !len ? 60 : len / 2;
+  if (trusted) {
     const minuteStart = Math.floor(videoToWall(base) / 60000) * 60000;
     let v = wallToVideo(minuteStart + 30000);
-    if (v < 2) v += 60;
-    if (len && v + 62 > len) v -= 60;
+    while (v < 15) v += 60;
+    while (len && v + 75 > len) v -= 60;
     return { vRef: v, flipWall: Math.floor(videoToWall(v) / 60000) * 60000 + 60000 };
   }
-  return { vRef: Math.min(Math.max(base, 30), len ? len - 65 : base), flipWall: null };
+  return { vRef: Math.max(base, 30), flipWall: null };
 }
 
 async function runClockCalibration({ repick = false } = {}) {
@@ -1858,13 +1867,14 @@ async function runClockCalibration({ repick = false } = {}) {
   ocrCancel = false;
   const wasMuted = player.isMuted();
   const resumeAt = curVideo();
-  const ref = pickReference();
+  let ref = null; // 播放器載入、知道影片長度之後才挑
   const wrap = $('player').parentElement;
   const cap = new ClockCal.TabCapture(wrap);
   let box = repick ? null : loadBox();
   // 換成沒有按鈕的播放器（YouTube 暫停時右上角的按鈕會蓋住時鐘）
   const useCleanPlayer = async () => {
-    await createPlayer(state.videoId, { clean: true, start: ref.vRef });
+    await createPlayer(state.videoId, { clean: true });
+    ref = pickReference(resumeAt);
     player.mute();
     await showFrameAt(ref.vRef);
   };
@@ -1910,6 +1920,7 @@ async function runClockCalibration({ repick = false } = {}) {
     });
 
     // 決定搜尋範圍：哪些時間確定是「舊分鐘」、哪些確定是「新分鐘」、跳分在哪個區間
+    cap.now = io0().time;
     let plan;
     let flipWall = ref.flipWall;
     const span = (a, b, n = 7) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
@@ -2009,7 +2020,7 @@ function showOcrDebug(cap, box, message) {
   d.shots.forEach((s, i) => {
     const fig = document.createElement('figure');
     fig.appendChild(s.canvas);
-    fig.appendChild(document.createTextNode(`${i + 1}（畫面 ${s.frames}${s.ok ? '' : '・太暗'}）`));
+    fig.appendChild(document.createTextNode(`${i + 1}（影片 ${fmtVideo(s.t)}${s.ok ? '' : '・太暗'}）`));
     shots.appendChild(fig);
   });
   body.appendChild(shots);
@@ -2020,7 +2031,7 @@ function showOcrDebug(cap, box, message) {
     `裁切到播放器：${d.cropped ? '是' : '否'}　分享類型：${st.displaySurface || '?'}`,
     `截到的畫面大小：${d.size?.join('×')}　時鐘位置：${d.rect?.join(', ')}`,
     `框選（比例）：${box ? [box.x, box.y, box.w, box.h].map((v) => v.toFixed(3)).join(', ') : '?'}`,
-    `視窗：${innerWidth}×${innerHeight}　縮放：${devicePixelRatio}　收到的畫面數：${cap.frames ?? '?'}`,
+    `視窗：${innerWidth}×${innerHeight}　縮放：${devicePixelRatio}　收到的畫面數：${cap.frames ?? '?'}　影片長度：${fmtVideo(state.videoLen)}`,
     `瀏覽器：${navigator.userAgent}`,
   ].join('\n');
   body.appendChild(info);
